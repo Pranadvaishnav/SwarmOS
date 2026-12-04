@@ -1,0 +1,767 @@
+{
+  "ranAt": "2026-12-04T21:17:23.620Z",
+  "results": [
+    {
+      "group": "1-authz",
+      "name": "worker socket cannot job:create",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"owner only\"}"
+    },
+    {
+      "group": "1-authz",
+      "name": "worker socket cannot job:cancel",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"owner only\"}"
+    },
+    {
+      "group": "1-authz",
+      "name": "worker attempts created no job (room.job null)",
+      "status": "PASS",
+      "evidence": "state.job=null"
+    },
+    {
+      "group": "1-authz",
+      "name": "owner join rejected: wrong ownerToken (same length)",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"bad owner token\"}"
+    },
+    {
+      "group": "1-authz",
+      "name": "owner join rejected: wrong ownerToken (short)",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"bad owner token\"}"
+    },
+    {
+      "group": "1-authz",
+      "name": "owner join rejected: missing ownerToken",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"bad owner token\"}"
+    },
+    {
+      "group": "1-authz",
+      "name": "owner join rejected: other room's ownerToken",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"bad owner token\"}"
+    },
+    {
+      "group": "1-authz",
+      "name": "owner join rejected: nonexistent room (valid regex)",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"room not found\"}"
+    },
+    {
+      "group": "1-authz",
+      "name": "joined worker socket cannot upgrade to owner (even with real token)",
+      "status": "PASS",
+      "evidence": "\"already joined\""
+    },
+    {
+      "group": "1-authz",
+      "name": "worker still not owner after upgrade attempt",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"owner only\"}"
+    },
+    {
+      "group": "1-authz",
+      "name": "ownerToken not leaked to worker socket",
+      "status": "PASS",
+      "evidence": "searched all worker-received events for the token"
+    },
+    {
+      "group": "2-malformed",
+      "name": "job:create rejected: oversized prompt (501 chars)",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "job:create rejected: oversized prompt (1.5MB)",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "job:create rejected: empty prompt",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "job:create rejected: negative budget",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "job:create rejected: zero budget",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "job:create rejected: budget 26 (> DEMO_MAX_BUDGET 25)",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "job:create rejected: budget 25.01",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "job:create rejected: budget 1000 (schema max)",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "job:create rejected: budget 1e9",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "job:create rejected: budget Infinity (->null in JSON)",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "job:create rejected: budget NaN",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "job:create rejected: budget string",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "job:create rejected: prompt not string",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "job:create rejected: payload null",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "job:create rejected: payload string",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "job:create rejected: payload number",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "job:create rejected: payload array",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "job:create rejected: payload undefined",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "no job exists after all rejected job:create",
+      "status": "PASS",
+      "evidence": "room.job null on owner re-join"
+    },
+    {
+      "group": "2-malformed",
+      "name": "room:join rejected: roomId=\"ABCD1234\"",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "room:join rejected: roomId=\"../etc/passwd\"",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "room:join rejected: roomId=\"abc\"",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "room:join rejected: roomId=\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "room:join rejected: roomId=\"\"",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "room:join rejected: roomId=\"ab cd ef\"",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "room:join rejected: roomId=\"abcd\\n1234\"",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "room:join rejected: roomId=\"<script>alert(1)</script>\"",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "room:join rejected: roomId=12345",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "room:join rejected: roomId=null",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "room:join rejected: roomId={\"$gt\":\"\"}",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "room:join rejected: payload=null",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "room:join rejected: payload=\"x\"",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "room:join rejected: payload=7",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "room:join rejected: payload=[]",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "room:join rejected: payload={\"roomId\":\"f20575ef21\",\"role\":\"admin\"}",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "room:join rejected: payload={\"roomId\":\"f20575ef21\",\"role\":\"worker\",\"sessionToken\":\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"}",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "worker:register rejected: huge label (100k)",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "worker:register rejected: empty label",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "worker:register rejected: maxConcurrent 99",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "worker:register rejected: bench 1e12",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "worker:register rejected: bench negative",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "worker:register rejected: cores 0",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "worker:register rejected: bad payoutAddress",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "worker:register rejected: null",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "worker:register rejected: string",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "worker:availability rejected: null",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "worker:availability rejected: \"x\"",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "worker:availability rejected: {\"sharing\":\"yes\"}",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "worker:availability rejected: []",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "worker:availability rejected: {\"sharing\":1}",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "job:create with extra fields (workload/code/maxBudget/constructor)",
+      "status": "INFO",
+      "evidence": "ack={\"ok\":true} (unknown keys are stripped by zod, not rejected); plan workload=mandelbrot-v1"
+    },
+    {
+      "group": "2-malformed",
+      "name": "extra fields have no effect (workload stays mandelbrot-v1)",
+      "status": "PASS",
+      "evidence": "workload=mandelbrot-v1"
+    },
+    {
+      "group": "2-malformed",
+      "name": "second job:create while active rejected",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"a job is already active\"}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "extra fields cannot overwrite workerId/earned; no prototype pollution",
+      "status": "PASS",
+      "evidence": "workerId=w-4676e8fb earned=0"
+    },
+    {
+      "group": "2-malformed",
+      "name": "garbage task:completed/progress/unknown events tolerated",
+      "status": "PASS",
+      "evidence": "worker socket connected=true"
+    },
+    {
+      "group": "2-malformed",
+      "name": "server answers /healthz after malformed-payload barrage",
+      "status": "PASS",
+      "evidence": "GET /healthz -> {\"ok\":true}"
+    },
+    {
+      "group": "2-malformed",
+      "name": "server process still alive",
+      "status": "PASS",
+      "evidence": "exitCode=null"
+    },
+    {
+      "group": "3-replay",
+      "name": "replayed assignmentId -> task:rejected(duplicate)",
+      "status": "PASS",
+      "evidence": "[\"duplicate\",\"duplicate\"]"
+    },
+    {
+      "group": "3-replay",
+      "name": "accepted count unchanged after replay",
+      "status": "PASS",
+      "evidence": "tile:accepted events=1, job.acceptedTiles=1"
+    },
+    {
+      "group": "3-replay",
+      "name": "job completes with exactly 4 accepted tiles (no double-count)",
+      "status": "PASS",
+      "evidence": "accepted=4"
+    },
+    {
+      "group": "3-replay",
+      "name": "assembled image identical to local render",
+      "status": "PASS",
+      "evidence": "byte-compare vs renderTile full frame"
+    },
+    {
+      "group": "3-replay",
+      "name": "completion after job finished is still rejected (duplicate)",
+      "status": "PASS",
+      "evidence": "rejections=3"
+    },
+    {
+      "group": "4-cross-worker",
+      "name": "tile split",
+      "status": "INFO",
+      "evidence": "A=2 B=2"
+    },
+    {
+      "group": "4-cross-worker",
+      "name": "B submitting A's assignmentId (correct pixels) -> rejected wrong_worker",
+      "status": "PASS",
+      "evidence": "{\"assignmentId\":\"33411971462b126d2cea6f13e2452363\",\"reason\":\"wrong_worker\"}"
+    },
+    {
+      "group": "4-cross-worker",
+      "name": "no tile accepted from injection",
+      "status": "PASS",
+      "evidence": "accepted=0"
+    },
+    {
+      "group": "4-cross-worker",
+      "name": "A's assignment not burned by B's attempt; A completes it, attributed to A",
+      "status": "PASS",
+      "evidence": "workerId=w-86db4bcc A=w-86db4bcc"
+    },
+    {
+      "group": "4-cross-worker",
+      "name": "job completes honestly",
+      "status": "PASS",
+      "evidence": "accepted=4"
+    },
+    {
+      "group": "5-forged",
+      "name": "tile split",
+      "status": "INFO",
+      "evidence": "bad=2 honest=2"
+    },
+    {
+      "group": "5-forged",
+      "name": "wrong length -> bad_length",
+      "status": "PASS",
+      "evidence": "[\"bad_length\",\"spot_check_failed\"]"
+    },
+    {
+      "group": "5-forged",
+      "name": "right-length all-zeros -> spot_check_failed",
+      "status": "PASS",
+      "evidence": "[\"bad_length\",\"spot_check_failed\"]"
+    },
+    {
+      "group": "5-forged",
+      "name": "non-binary buffer -> error event, no state change",
+      "status": "PASS",
+      "evidence": "[{\"error\":\"invalid task:completed payload\"}]"
+    },
+    {
+      "group": "5-forged",
+      "name": "forged data never accepted so far",
+      "status": "PASS",
+      "evidence": "accepted workers=w-385fa674"
+    },
+    {
+      "group": "5-forged",
+      "name": "rejected tiles re-assigned to honest worker and job completes",
+      "status": "PASS",
+      "evidence": "accepted=4, all from honest=true"
+    },
+    {
+      "group": "5-forged",
+      "name": "assembled image identical to local render (forgeries absent)",
+      "status": "PASS",
+      "evidence": "byte-compare"
+    },
+    {
+      "group": "5-forged",
+      "name": "forger not re-assigned the tiles it failed",
+      "status": "PASS",
+      "evidence": "honest worker received 4/4 tasks (own 2 + the forger's rejected tiles); forger received 2"
+    },
+    {
+      "group": "7-disconnect",
+      "name": "owner sees task:reassigned (worker_left) for every held tile",
+      "status": "PASS",
+      "evidence": "[\"worker_left\",\"worker_left\",\"worker_left\",\"worker_left\"]"
+    },
+    {
+      "group": "7-disconnect",
+      "name": "owner sees worker:disconnect",
+      "status": "PASS",
+      "evidence": "worker:disconnect observed"
+    },
+    {
+      "group": "7-disconnect",
+      "name": "job still completes via remaining worker, image identical",
+      "status": "PASS",
+      "evidence": "accepted=4, H tasks=4"
+    },
+    {
+      "group": "8-ratelimit",
+      "name": "other socket stays responsive during flood",
+      "status": "PASS",
+      "evidence": "owner ack latencies ms=69,1,1,1,1"
+    },
+    {
+      "group": "8-ratelimit",
+      "name": "flooding socket throttled (acks 124/2000)",
+      "status": "PASS",
+      "evidence": "acked=124 of 2000 sent (bucket 120 + 60/s)"
+    },
+    {
+      "group": "8-ratelimit",
+      "name": "flooder receives explicit rate_limited error",
+      "status": "PASS",
+      "evidence": "rate_limited acks=1876, error events=0"
+    },
+    {
+      "group": "8-ratelimit",
+      "name": "server healthy after flood",
+      "status": "PASS",
+      "evidence": "flooder connected=true"
+    },
+    {
+      "group": "8-ratelimit",
+      "name": "flooder recovers after bucket refills",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"already joined\"}"
+    },
+    {
+      "group": "9-payload-cap",
+      "name": "3MB binary in task:completed -> connection dropped",
+      "status": "PASS",
+      "evidence": "disconnect reason=transport close"
+    },
+    {
+      "group": "9-payload-cap",
+      "name": "no tile accepted from oversized payload",
+      "status": "PASS",
+      "evidence": "accepted=0"
+    },
+    {
+      "group": "9-payload-cap",
+      "name": "server healthy after oversize payload",
+      "status": "PASS",
+      "evidence": "/healthz ok, process alive"
+    },
+    {
+      "group": "9-payload-cap",
+      "name": "dropped worker's tiles revoked (worker_left)",
+      "status": "PASS",
+      "evidence": "reassigned=4"
+    },
+    {
+      "group": "9-payload-cap",
+      "name": "3MB JSON payload on job:create -> connection dropped",
+      "status": "PASS",
+      "evidence": "disconnect reason=transport close"
+    },
+    {
+      "group": "10-sharing",
+      "name": "share without registering/benchmark rejected",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"register with a benchmark first\"}"
+    },
+    {
+      "group": "10-sharing",
+      "name": "share with benchItersPerMs=0 rejected",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"register with a benchmark first\"}"
+    },
+    {
+      "group": "10-sharing",
+      "name": "share after valid benchmark accepted",
+      "status": "PASS",
+      "evidence": "{\"ok\":true}"
+    },
+    {
+      "group": "10-sharing",
+      "name": "stop sharing -> all assigned tiles revoked immediately (stopped_sharing)",
+      "status": "PASS",
+      "evidence": "2 ms, reasons=[\"stopped_sharing\",\"stopped_sharing\",\"stopped_sharing\",\"stopped_sharing\"]"
+    },
+    {
+      "group": "10-sharing",
+      "name": "worker public state: sharing=false, activeTasks=0",
+      "status": "PASS",
+      "evidence": "{\"sharing\":false,\"active\":0}"
+    },
+    {
+      "group": "10-sharing",
+      "name": "completion of revoked tile rejected (stale), nothing accepted",
+      "status": "PASS",
+      "evidence": "{\"assignmentId\":\"86e572d4ba88fe9f642c27cf5136f275\",\"taskId\":\"t0\",\"reason\":\"stale\"}"
+    },
+    {
+      "group": "10-sharing",
+      "name": "no new tiles assigned to non-sharing worker",
+      "status": "PASS",
+      "evidence": "tasks received=4"
+    },
+    {
+      "group": "11-nonmember",
+      "name": "non-member task:completed with a real assignmentId has no effect",
+      "status": "PASS",
+      "evidence": "accepted=0"
+    },
+    {
+      "group": "11-nonmember",
+      "name": "non-member worker:availability rejected",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"not a worker in a room\"}"
+    },
+    {
+      "group": "11-nonmember",
+      "name": "non-member worker:register rejected",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"not a worker in a room\"}"
+    },
+    {
+      "group": "11-nonmember",
+      "name": "non-member job:create / job:cancel rejected",
+      "status": "PASS",
+      "evidence": "[{\"ok\":false,\"error\":\"owner only\"},{\"ok\":false,\"error\":\"owner only\"}]"
+    },
+    {
+      "group": "11-nonmember",
+      "name": "non-member receives no room broadcasts",
+      "status": "PASS",
+      "evidence": "events received="
+    },
+    {
+      "group": "11-nonmember",
+      "name": "owner socket cannot act as worker (task:completed / availability)",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"not a worker in a room\"}"
+    },
+    {
+      "group": "11-nonmember",
+      "name": "worker in room B cannot complete room A assignment (cross-room)",
+      "status": "PASS",
+      "evidence": "{\"assignmentId\":\"b319732c0f452870c2bb6ffb7cd26b73\",\"reason\":\"unknown_assignment\"}"
+    },
+    {
+      "group": "11-nonmember",
+      "name": "worker never receives owner-only events (tile:accepted)",
+      "status": "PASS",
+      "evidence": "worker events seen: agent:log,worker:joined,worker:updated,job:updated,job:planned,task:assigned"
+    },
+    {
+      "group": "11-nonmember",
+      "name": "legitimate worker still completes its tile",
+      "status": "PASS",
+      "evidence": "accepted=1"
+    },
+    {
+      "group": "12-cors",
+      "name": "polling GET from Origin evil.example",
+      "status": "INFO",
+      "evidence": "{\"status\":200}"
+    },
+    {
+      "group": "12-cors",
+      "name": "preflight OPTIONS from Origin evil.example",
+      "status": "INFO",
+      "evidence": "{\"status\":400}"
+    },
+    {
+      "group": "12-cors",
+      "name": "no Access-Control-Allow-Origin header emitted for foreign origin (browser would block XHR polling)",
+      "status": "PASS",
+      "evidence": "ACAO=undefined"
+    },
+    {
+      "group": "12-cors",
+      "name": "raw WebSocket handshake with foreign Origin header",
+      "status": "INFO",
+      "evidence": "connected (WebSocket is not governed by CORS; any non-browser client can set Origin. Authorization relies on ownerToken/assignmentId, not Origin.)"
+    },
+    {
+      "group": "12-cors",
+      "name": "foreign-origin socket still gets no privileges (job:create -> owner only)",
+      "status": "PASS",
+      "evidence": "{\"ok\":false,\"error\":\"owner only\"}"
+    },
+    {
+      "group": "6-stale",
+      "name": "tiles held past 30s deadline are revoked (task:reassigned reason=timeout)",
+      "status": "PASS",
+      "evidence": "after 30.9s: [\"timeout\",\"timeout\",\"timeout\",\"timeout\"]"
+    },
+    {
+      "group": "6-stale",
+      "name": "stale worker was notified",
+      "status": "PASS",
+      "evidence": "S got 4 task:reassigned"
+    },
+    {
+      "group": "6-stale",
+      "name": "tiles reassigned to the other worker",
+      "status": "PASS",
+      "evidence": "H received 4 tasks"
+    },
+    {
+      "group": "6-stale",
+      "name": "late completions with old assignmentIds rejected (stale)",
+      "status": "PASS",
+      "evidence": "[\"stale\",\"stale\",\"stale\",\"stale\"]"
+    },
+    {
+      "group": "6-stale",
+      "name": "job completes via the other worker; all tiles credited to H",
+      "status": "PASS",
+      "evidence": "accepted=4"
+    },
+    {
+      "group": "final",
+      "name": "server healthy and alive at end of run",
+      "status": "PASS",
+      "evidence": "exitCode=null"
+    },
+    {
+      "group": "final",
+      "name": "server log contains no uncaught exceptions",
+      "status": "PASS",
+      "evidence": "scanned server stdout/stderr"
+    }
+  ]
+}

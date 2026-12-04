@@ -2,6 +2,7 @@
  * End-to-end loop check. Run from repo root:
  *   node --import tsx tests/e2e/loop.mjs            # Node-client integration test (NOT a browser test)
  *   node --import tsx tests/e2e/loop.mjs --browser  # worker = real headless Edge/Chrome via CDP
+ *   node --import tsx tests/e2e/loop.mjs --browser --browsers=2 --size=1024  # N independent browser contexts (separate profiles)
  * Starts the real server (serving apps/web/dist; run `npm run build -w apps/web` first for --browser).
  */
 import { spawn } from 'node:child_process';
@@ -14,7 +15,9 @@ import { renderTile } from '@swarmos/compute';
 const BROWSER = process.argv.includes('--browser');
 const PORT = 8791;
 const URL_ = `http://localhost:${PORT}`;
-const W = 512, H = 512;
+const arg = (k, d) => Number(process.argv.find((a) => a.startsWith(`--${k}=`))?.split('=')[1] ?? d);
+const NB = BROWSER ? arg('browsers', 1) : 0;
+const W = arg('size', 512), H = arg('size', 512);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const procs = [];
 const fail = (m) => { console.error('FAIL:', m); cleanup(); process.exit(1); };
@@ -52,10 +55,10 @@ function findBrowser() {
     'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe'];
   return c.find((p) => p && existsSync(p));
 }
-async function launchBrowserWorker(roomId) {
+async function launchBrowserWorker(roomId, idx = 0) {
   const exe = findBrowser();
   if (!exe) fail('no Chrome/Edge found (set BROWSER_PATH)');
-  const port = 9333;
+  const port = 9333 + idx;
   const dir = mkdtempSync(path.join(tmpdir(), 'swarm-e2e-'));
   procs.push(spawn(exe, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${dir}`, '--no-first-run', '--disable-gpu', 'about:blank'], { stdio: 'ignore' }));
   let target;
@@ -97,13 +100,15 @@ async function main() {
   const completed = new Promise((r) => owner.on('job:completed', r));
   const logs = []; owner.on('agent:log', (l) => logs.push(l));
 
-  const workersState = { sharing: 0 };
-  owner.on('worker:updated', (w) => { workersState.sharing = w.sharing ? 1 : 0; });
-  let nw, bw;
-  if (BROWSER) bw = await launchBrowserWorker(room.roomId); else nw = nodeWorker(room.roomId);
-  // wait until the owner sees a sharing worker
-  for (let i = 0; i < 100 && !workersState.sharing; i++) await sleep(100);
-  if (!workersState.sharing) fail('no sharing worker appeared');
+  const sharing = new Set();
+  owner.on('worker:updated', (w) => { if (w.sharing) sharing.add(w.workerId); else sharing.delete(w.workerId); });
+  let nw;
+  const need = BROWSER ? NB : 1;
+  if (BROWSER) await Promise.all(Array.from({ length: NB }, (_, i) => launchBrowserWorker(room.roomId, i)));
+  else nw = nodeWorker(room.roomId);
+  // wait until the owner sees every worker sharing
+  for (let i = 0; i < 150 && sharing.size < need; i++) await sleep(100);
+  if (sharing.size < need) fail(`only ${sharing.size}/${need} sharing workers appeared`);
 
   const r = await emitAck(owner, 'job:create', { prompt: `${W}x${H} quick ember`, budget: 5 });
   if (!r.ok) fail('job:create ' + r.error);
@@ -116,7 +121,9 @@ async function main() {
   console.log('assembled image identical to local full render:', identical);
   console.log('log tail:', logs.slice(-3).map((l) => l.kind + ': ' + l.text).join(' | '));
   if (nw) console.log('node worker computed', nw.count(), 'tiles');
+  console.log('per-worker:', JSON.stringify(job.metrics?.perWorker));
   if (job.state !== 'completed' || accepted !== job.totalTiles || !identical) fail('assertions');
+  if (BROWSER && workerIds.size < NB) fail(`only ${workerIds.size}/${NB} browser contexts contributed accepted tiles`);
   console.log('PASS');
   cleanup(); process.exit(0);
 }
