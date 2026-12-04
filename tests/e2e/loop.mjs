@@ -8,7 +8,7 @@
  * Starts the real server (serving apps/web/dist; run `npm run build -w apps/web` first for --browser).
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, existsSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, existsSync, rmSync, readFileSync } from 'node:fs';
 import { execSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -27,6 +27,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const procs = [];
 const fail = (m) => { console.error('FAIL:', m); cleanup(); process.exit(1); };
 const tmpDirs = [];
+// --profile-root=<dir>: reuse persistent browser profiles (<dir>/swarm-e2e-keep-pN) across runs, to show a returning
+// worker re-claiming its ENS name with a key proof. Kept profiles are not deleted on cleanup.
+const PROFILE_ROOT = process.argv.find((a) => a.startsWith('--profile-root='))?.slice(15);
+const keepDirs = new Set();
 // Kill whole process trees (Edge spawns many children on Windows) and delete temp profiles.
 function cleanup() {
   for (const p of procs) {
@@ -36,7 +40,7 @@ function cleanup() {
   if (process.platform === 'win32') for (const d of tmpDirs) { // browsers may re-exec: kill anything still carrying our unique profile dir
     try { execSync(`powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${path.basename(d)}*' -and $_.ProcessId -ne $PID } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"`, { stdio: 'ignore' }); } catch {}
   }
-  for (const d of tmpDirs.splice(0)) { for (let i = 0; i < 5; i++) { try { rmSync(d, { recursive: true, force: true }); break; } catch { execSync(process.platform === 'win32' ? 'ping -n 2 127.0.0.1' : 'sleep 1', { stdio: 'ignore' }); } } }
+  for (const d of tmpDirs.splice(0)) { if (keepDirs.has(d)) continue; for (let i = 0; i < 5; i++) { try { rmSync(d, { recursive: true, force: true }); break; } catch { execSync(process.platform === 'win32' ? 'ping -n 2 127.0.0.1' : 'sleep 1', { stdio: 'ignore' }); } } }
 }
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { cleanup(); process.exit(130); });
 const emitAck = (s, ev, ...a) => new Promise((res) => s.emit(ev, ...a, res));
@@ -76,7 +80,13 @@ function findBrowser() {
 async function launchBrowserWorker(roomId, idx = 0) {
   const exe = findBrowser();
   if (!exe) fail('no Chrome/Edge found (set BROWSER_PATH)');
-  const dir = mkdtempSync(path.join(tmpdir(), 'swarm-e2e-'));
+  let dir;
+  if (PROFILE_ROOT) {
+    dir = path.resolve(PROFILE_ROOT, `swarm-e2e-keep-p${idx}`);
+    mkdirSync(dir, { recursive: true });
+    rmSync(path.join(dir, 'DevToolsActivePort'), { force: true }); // never read a stale port from a previous run
+    keepDirs.add(dir);
+  } else dir = mkdtempSync(path.join(tmpdir(), 'swarm-e2e-'));
   tmpDirs.push(dir);
   // Port 0 = browser picks a free port and writes it to <profile>/DevToolsActivePort. This guarantees we
   // drive the browser we just launched (fresh profile), never a stale instance squatting on a fixed port.
