@@ -91,14 +91,14 @@ Findings fixed during this run:
 
 The 6 INFO results are observations, not failures.
 
-**Not covered by this run:** ENS spoofing and payout-recipient paths, and payment confirmation (ENS and settlement were disabled with `ENS_DISABLED=1 SETTLEMENT_DISABLED=1`). These are covered by ENS and Tachi unit tests and need a live run.
+**Not covered by this run:** ENS spoofing and payout-recipient paths, and payment confirmation (ENS and settlement were disabled with `ENS_DISABLED=1 SETTLEMENT_DISABLED=1`). These are covered by ENS and Tachi unit tests, by the live Tachi smoke test (on-chain duplicate payout reverted with `receipt used`), and by the live milestone D run, where payout recipients were independently confirmed to equal the ENS-resolved addresses (docs/EVIDENCE.md). A targeted adversarial pass over the live ENS/payment boundary is still pending.
 
 ## Known limitations
 
 1. **Centralized coordinator.** One server schedules tiles, verifies results, holds the settlement key, and issues ENS subnames. It is a single point of trust and of failure. It is not decentralized.
 2. **Spot-checks are not proof of computation.** Each tile is verified by recomputing 24 sampled pixels. Detection is probabilistic: a forgery that is wrong on a fraction `f` of pixels passes with probability about `(1-f)^24`. Sampled spot-checks are coordinator-based verification, **not** a trustless proof that the work was done.
 3. **Browser test wallet key in localStorage.** The worker's Tachi test key is stored in the browser's `localStorage` (`apps/web/src/wallet.ts`). That is not secure key storage. Use test assets only.
-4. **ENS scoped permission is resolver-wide, not per subname.** The ENSv2 scoped `ROLE_SET_TEXT` grant applies to one text key on every name the parent resolver serves, not to a single worker subname. An operator with that grant could blank a workload record on a sibling worker. Per-worker isolation would need one resolver per worker. The permission demo has not been run live.
+4. **ENS scoped permission is resolver-wide, not per subname.** The ENSv2 scoped `ROLE_SET_TEXT` grant applies to one text key on every name the parent resolver serves, not to a single worker subname. An operator with that grant could blank a workload record on a sibling worker. Per-worker isolation would need one resolver per worker. The permission demo ran live on Sepolia (grant, blank → ineligible, restore → eligible; deployments/ens-permission-demo.json); the "operator cannot change the payout address" check was an `eth_call` simulation that reverted, not a broadcast transaction.
 5. **In-flight compute is lost on restart.** Running jobs and tiles are not persisted. Only accepted-but-unsettled payouts are recovered from the journal.
 6. **Testnet only.** Tachi Signet and ENS Sepolia. tSWARM is a test token with no value. No audit has been performed.
 7. **Owner token as bearer secret.** The owner token authorizes job actions for the room; there is no account system, and token distribution is the owner's responsibility.

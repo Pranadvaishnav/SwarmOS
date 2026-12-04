@@ -102,7 +102,7 @@ ENS is the authoritative source of worker identity in the code (`packages/ens`, 
 - **Records per worker:** ENSIP-11 `addr` at the Tachi coin type (`0xD4434849`) as the payout address; ENSIP-26 `agent-context` and `agent-endpoint[web]`; custom text records `swarmos.workloads`, `swarmos.price`, and `swarmos.role`.
 - **Live resolution.** `resolve()` reads records and returns an eligibility verdict. A worker is eligible only if it advertises `mandelbrot-v1`, has an integer price, and has a payout address. Resolution failures return an ineligible identity with a reason and never throw.
 - **Payout snapshot.** The recipient and price are taken from ENS at the worker's first accepted tile and recorded with the payment.
-- **Scoped permission demo (not yet run live).** `packages/ens/scripts/permission-demo.ts` is written to grant an operator `ROLE_SET_TEXT` on one key and check that it cannot set the address record. Caveat: the grant is resolver-wide per key (see SECURITY.md).
+- **Scoped permission demo.** `packages/ens/scripts/permission-demo.ts` granted an operator `ROLE_SET_TEXT` on the `swarmos.workloads` key, blanked and restored that record (eligibility flipped false, then true), and simulated a rejected `setAddress` (`deployments/ens-permission-demo.json`). Caveat: the grant is resolver-wide per key, not per subname (see SECURITY.md).
 
 ## How we use Tachi
 
@@ -123,15 +123,21 @@ Full, dated records are in [docs/EVIDENCE.md](docs/EVIDENCE.md). Summary of what
 |---|---|---|
 | Runtime planner (Gemini) | **Live-verified:** one live call, `planner: llm`, injection text did not change budget | EVIDENCE.md, "Runtime planner (live)" |
 | Compute loop, two headless browser contexts | **Verified locally:** 64/64 tiles accepted, 1024x1024 image byte-identical to reference | EVIDENCE.md, "Compute loop" |
-| Physical multi-device test | **Pending** | EVIDENCE.md |
+| ENS on Sepolia: `swarmos.eth` registered, orchestrator and worker subnames, records, resolution | **Live-verified** (2026-12-05). `orchestrator.swarmos.eth` `agent-endpoint[web]` set to the public URL | EVIDENCE.md "ENS follow-up"; deployments/ens-sepolia.json |
+| ENS scoped-permission demo | **Live txs recorded** (grant, blank, restore). The `setAddress` rejection is an eth_call simulation, not a broadcast | deployments/ens-permission-demo.json |
+| Tachi Signet: VTXO boarding, tSWARM and SwarmSettlement deployed, smoke run (escrow, payout, refund, on-chain duplicate revert) | **Live-verified** (2026-12-05) | EVIDENCE.md "Tachi (Bitcoin Signet)"; deployments/tachi-signet*.json |
+| Milestone D: two fresh browsers, ENS-issued subnames with own payout addresses, Gemini plan, 64/64 verified tiles, two Tachi payouts | **Live-verified locally** (2026-12-05). Payouts independently verified against receipts and recipient balances | EVIDENCE.md "Milestone D" |
+| Public URL https://swarmos-production.up.railway.app | **Live** (`/healthz`, `/api/infra`, Socket.IO websocket). **Caveat:** the deploy is being updated to the ENS/Tachi-enabled revision; the earlier deploy was an older revision. Re-check `/api/infra` before relying on it | EVIDENCE.md "Public deployment" |
+| Runtime planner (Gemini) | **Live-verified:** one live call, `planner: llm`, injection text did not change budget | EVIDENCE.md "Runtime planner (live)" |
+| Compute loop, two headless browser contexts | **Verified locally:** 64/64 tiles, 1024x1024 image byte-identical to reference | EVIDENCE.md "Milestone A" |
 | Security suite | **121 PASS, 0 FAIL, 6 INFO** | tests/security/REPORT.md |
-| Docker image | **Built and served locally** (`/healthz`, SPA, Socket.IO) | EVIDENCE.md, "Deployment readiness" |
-| ENS on Sepolia (registration, records, resolution) | **Pending.** Scripts ready; live registration awaits funding. Live read-only resolution is in the ENS tests | EVIDENCE.md, "ENS (Sepolia)" |
-| Tachi Signet deployment and payouts | **Pending.** Contract tests pass on a local EVM only; signet deploy was simulated, no transaction sent | EVIDENCE.md, "Tachi (Bitcoin Signet)" |
-| End-to-end ENS-verified payout on Tachi | **Pending** | STATE.md |
-| Public deployment | **Not deployed.** Dockerfile is ready | BLOCKERS.md |
+| Physical multi-device test | **Pending** | EVIDENCE.md |
+| Worker drop mid-job (`--drop-one`) | **Pending.** Option exists in `tests/e2e/loop.mjs`; no recorded run yet | EVIDENCE.md |
 
-No transaction hashes, ENS registration records, or public URLs are recorded yet, so none are listed here.
+Transaction links (full hashes are in the EVIDENCE.md entries and deployments/ files):
+- Tachi Signet, Milestone D payouts: https://signet.tachibtcscan.com/tx/361c80c9ac373abf137a786f40989338354c378e1e8d0d002069d7bd03c45b83 and https://signet.tachibtcscan.com/tx/cc1bf4773ddddf5d3f58721ec105a93b2a7a69a09171c679f2169d44154eb78f
+- Tachi Signet, on-chain duplicate payout revert (status 0, `receipt used`): https://signet.tachibtcscan.com/tx/fd8331bf0aa1f1385c87a1d851cbc86835df51df73f2a53d7766b9f7fe5c7d47
+- Sepolia ENS `orchestrator.swarmos.eth` endpoint update: https://sepolia.etherscan.io/tx/0x74c9a56aec9efc530173b1d16df795e80e7cc57b4eecb05adfc25cf6b22d4f5a
 
 ## Honest limitations
 
