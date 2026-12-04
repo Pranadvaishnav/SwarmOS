@@ -12,8 +12,11 @@ Updated 2026-12-05 (IST morning). Deadline: 2026-12-06 17:30 IST (12:00 UTC).
 
 - Key-ownership proof + returning-worker ENS re-claim — LIVE VERIFIED on public (30e448f).
 
-## In flight
-- Docs: flip "in progress" proof/P8–P10 wording to verified; submission checklist.
+## Deployed
+- Public = repo HEAD 9862616 (/api/version verified), ENS + Tachi + Gemini enabled. Server code identical to the live-verified 30e448f (later commits docs/LICENSE/e2e only).
 
-## Human
-- Physical-device run (phones on the public URL) and demo video (docs/DEMO_SCRIPT.md).
+## Human (remaining submission blockers)
+- Public GitHub repo (no remote yet; gh CLI not installed) — then push full history.
+- Physical-device run on the public URL.
+- Demo video (docs/DEMO_SCRIPT.md).
+- Submission form: docs/PARTNERS.md text, docs/SUBMISSION.md checklist.
