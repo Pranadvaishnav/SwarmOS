@@ -24,5 +24,6 @@
     "orchestrator.swarmos.eth": "https://sepolia.etherscan.io/tx/0x9e15d13ad7fed540ae3c2b19bf7f7f80c496fd367f4fa26d05584a0c352151af",
     "worker-alpha.swarmos.eth": "https://sepolia.etherscan.io/tx/0xdb512eab161db7720de4792eb92fad039087a1b9133111287ed0e87a2285dfd0",
     "worker-beta.swarmos.eth": "https://sepolia.etherscan.io/tx/0xe59a1b5b654552b866d065dc7a4909a2498498788ffd5f402936b7c121e8fd4a"
-  }
+  },
+  "endpointTx": "https://sepolia.etherscan.io/tx/0x74c9a56aec9efc530173b1d16df795e80e7cc57b4eecb05adfc25cf6b22d4f5a"
 }

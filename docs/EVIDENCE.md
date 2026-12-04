@@ -56,3 +56,8 @@ Command: `node --import tsx tests/e2e/loop.mjs --browser --browsers=2 --size=512
 - Independent verification (architect, outside the app): `packages/ens/scripts/resolve.ts <name>` returned the same payout addresses, eligible=true; `packages/tachi/scripts/verify.ts` → both receipts status 1, and fresh recipient balances equal the paid amounts exactly (0.010813 / 0.010158 tSWARM).
 - Earlier run in the same session (reused stale browser profiles from a leftover Edge instance; also fully paid): payouts https://signet.tachibtcscan.com/tx/68c7ef7bff9f433cdedacab28d2471cca0530baccf4df3e82963b4dd92c24ae0 and https://signet.tachibtcscan.com/tx/4365d13a6ca75e68fad01f27e9ed36a557d9d035f809dfd9b23692cfd4f0f6fc (receipts status 1, balances verified).
 - Verification is probabilistic spot-checking by a centralized coordinator, not proof of computation.
+
+### ENS follow-up (2026-12-05)
+- `orchestrator.swarmos.eth` `agent-endpoint[web]` = https://swarmos-production.up.railway.app — tx https://sepolia.etherscan.io/tx/0x74c9a56aec9efc530173b1d16df795e80e7cc57b4eecb05adfc25cf6b22d4f5a (resolve.ts confirms endpoint set, eligible=true).
+- Deployer balance after all ENS work: 0.09903 ETH. Subname issuance ≈ 1.22M gas (one multicall) ≈ 5e-8 ETH at current Sepolia gas price.
+- All ENS tx hashes in deployments/ens-*.json are full-length. The scoped-permission "operator setAddress rejected" check is an eth_call simulation (not broadcast).
