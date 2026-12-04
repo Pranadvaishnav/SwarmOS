@@ -23,7 +23,7 @@ export interface JobRun {
   replanning?: boolean;
   payees: Map<string, { workerId: string; ensName: string; recipient: `0x${string}`; pricePerGI: bigint; amount: bigint }>;
 }
-export interface WorkerRec { pub: WorkerPublic; socketId: string | null; sessionToken: string; lastSeen: number }
+export interface WorkerRec { /** key-proof nonce bound to this socket session (issued in the join ack; new on every (re)join) */ nonce?: string; /** identity already established this session (later registers only update caps) */ identityEstablished?: boolean; /** payout address the worker proved control of; ENS re-verification must keep matching it */ provenAddress?: string; /** proof failed: never re-verified into eligibility by name alone */ proofDenied?: boolean; pub: WorkerPublic; socketId: string | null; sessionToken: string; lastSeen: number }
 export interface Room {
   id: string; ownerToken: string; createdAt: number;
   workers: Map<string, WorkerRec>;
@@ -32,6 +32,8 @@ export interface Room {
   job: JobRun | null;
   log: AgentLogLine[];
   payments: PaymentEvent[];
+  /** First time the room was observed with no sockets and no work in flight (GC clock). */
+  idleSince?: number;
 }
 
 const MAX_ROOMS = 200;
@@ -56,6 +58,20 @@ export class RoomManager {
   }
   get(id: string) { return this.rooms.get(id); }
   all() { return this.rooms.values(); }
+
+  /**
+   * Evict rooms with no connected sockets and nothing in flight that have been idle > ttlMs.
+   * `sockets(roomId)` = connected socket count; `busy(room)` = job/settlement in flight (never evicted).
+   */
+  sweep(sockets: (roomId: string) => number, busy: (room: Room) => boolean, ttlMs: number, now = Date.now()): Room[] {
+    const out: Room[] = [];
+    for (const room of [...this.rooms.values()]) {
+      if (sockets(room.id) > 0 || busy(room)) { room.idleSince = undefined; continue; }
+      room.idleSince ??= now;
+      if (now - room.idleSince > ttlMs) { this.rooms.delete(room.id); out.push(room); }
+    }
+    return out;
+  }
 
   verifyOwner(room: Room, ownerToken: string | undefined): boolean {
     if (!ownerToken) return false;

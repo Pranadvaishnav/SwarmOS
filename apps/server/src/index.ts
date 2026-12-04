@@ -9,6 +9,7 @@ import {
   EV, JobCreateSchema, RoomJoinSchema, TaskCompletedSchema, TaskProgressSchema,
   WorkerAvailabilitySchema, WorkerRegisterSchema,
 } from '@swarmos/shared';
+import { randomBytes } from 'node:crypto';
 import { RoomManager, type Room, type WorkerRec } from './rooms';
 import { Orchestrator } from './orchestrator';
 import { createPlanner, LlmPlanner } from './planner';
@@ -50,6 +51,8 @@ const planner = createPlanner();
 const identity = new IdentityService();
 const settlement = new SettlementService(repoRoot, new Journal());
 if (settlement.enabled) {
+  settlement.onResolved = (e) => orch.resolvePayment(e);
+  setInterval(() => void settlement.recoverJournal((k, t) => console.log(`[journal:${k}]`, t)), 120_000).unref();
   void settlement.refreshCapacity();
   setInterval(() => void settlement.refreshCapacity(), 60_000).unref();
   settlement.recoverJournal((k, t) => console.log(`[journal:${k}]`, t)).then(
@@ -66,6 +69,11 @@ rooms.infra = () => ({
 });
 console.log('[infra]', JSON.stringify(rooms.infra()));
 const orch = new Orchestrator(io, rooms, planner, identity, settlement);
+// Room GC: evict rooms idle (no sockets, nothing in flight) for ROOM_IDLE_MS (default 15 min); never during a job or settlement.
+setInterval(() => {
+  const gone = rooms.sweep((id) => io.sockets.adapter.rooms.get(id)?.size ?? 0, (r) => orch.isBusy(r), Number(process.env.ROOM_IDLE_MS ?? 15 * 60_000));
+  for (const r of gone) orch.forgetRoom(r);
+}, 60_000).unref();
 app.get('/api/infra', (_q, r) => r.json(rooms.infra!()));
 
 interface SockData { roomId?: string; role?: 'owner' | 'worker'; workerId?: string; bucket: TokenBucket }
@@ -127,7 +135,8 @@ io.on('connection', (socket) => {
     if (!rec) return a({ ok: false, error: 'room full' });
     d.roomId = r.id; d.role = 'worker'; d.workerId = rec.pub.workerId;
     socket.join(r.id);
-    a({ ok: true, workerId: rec.pub.workerId, sessionToken: rec.sessionToken, state: { ...rooms.state(r), log: [] } });
+    rec.nonce = randomBytes(16).toString('hex'); rec.identityEstablished = false; // fresh session-bound key-proof nonce on every (re)join
+    a({ ok: true, workerId: rec.pub.workerId, sessionToken: rec.sessionToken, nonce: rec.nonce, state: { ...rooms.state(r), log: [] } });
     orch.log(r, 'discover', `worker ${rec.pub.label} joined the room`);
     io.to(r.id).emit(EV.workerJoined, rec.pub);
   });
@@ -141,7 +150,7 @@ io.on('connection', (socket) => {
     orch.log(x.room, 'discover', `discovered worker ${p.data.label}: ${p.data.capabilities.cores} cores, ${p.data.capabilities.benchItersPerMs.toFixed(0)} iters/ms, max ${p.data.capabilities.maxConcurrent} concurrent`);
     orch.syncWorker(x.room, x.w);
     a({ ok: true });
-    void orch.establishIdentity(x.room, x.w, { ensName: p.data.ensName, payoutAddress: p.data.payoutAddress as `0x${string}` | undefined });
+    void orch.registerIdentity(x.room, x.w, { ensName: p.data.ensName, payoutAddress: p.data.payoutAddress, proof: p.data.proof });
   });
 
   socket.on(EV.workerAvailability, (payload: unknown, ack?: Ack) => {

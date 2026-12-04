@@ -7,7 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { createSettlementClient, SettlementError, type SettlementClient, type TxResult } from '@swarmos/tachi';
+import { createSettlementClient, explorerTx, SettlementError, type SettlementClient, type TxResult } from '@swarmos/tachi';
 import type { PaymentEvent } from '@swarmos/shared';
 import { formatUnits } from './pricing';
 import { safeErr } from './errors';
@@ -27,6 +27,13 @@ export class SettlementService {
   private opened = new Map<string, Promise<TxResult>>();
   /** receiptIds of live settleJob payouts in progress; recovery must not touch them. */
   private inflight = new Set<string>();
+  /** Called when recovery resolves a previously pending/unknown payout (orchestrator updates the UI). */
+  onResolved?: (e: JournalEntry) => void;
+  /** An 'unknown' (timed-out) payout is left alone this long before recovery may re-attempt it. */
+  unknownGraceMs = 120_000;
+  private async receiptUsedSafe(receiptId: string): Promise<boolean | null> {
+    try { return await this.client!.receiptUsed(receiptId); } catch { return null; }
+  }
 
   constructor(rootDir: string, private journal?: Journal, inject?: { client: SettlementClient; deployment?: Deployment }) {
     if (inject) { this.client = inject.client; this.deployment = inject.deployment ?? null; this.disabledReason = null; return; }
@@ -114,6 +121,7 @@ export class SettlementService {
       await this.openJob(jobId, budget); // confirmation is logged once, by the orchestrator that started the escrow
     } catch (e) { openErr = e; }
 
+    let unresolved = false;
     for (const p of payees) {
       const ev: PaymentEvent = {
         paymentId: 'pay-' + randomBytes(6).toString('hex'), jobId, workerId: p.workerId, ensName: p.ensName,
@@ -136,12 +144,28 @@ export class SettlementService {
         log('pay', `payout to ${p.ensName} confirmed (receipt verified)`);
       } catch (e) {
         const err = e as SettlementError;
-        this.journal?.append({ ...jr, state: 'failed', txHash: err.txHash, note: safeErr(err, 200) });
-        emit({ ...ev, state: 'failed', error: `${err.kind ?? 'error'}: ${safeErr(err)}`, txHash: err.txHash });
-        log('warn', `payout to ${p.ensName} failed: ${safeErr(err)}`);
+        if (err.kind === 'timeout') {
+          // The tx may still mine. Never report failed: check the contract's receiptUsed; otherwise leave it unknown/pending.
+          const used = await this.receiptUsedSafe(receiptId);
+          if (used === true) {
+            this.journal?.append({ ...jr, state: 'confirmed', txHash: err.txHash, note: 'confirmed via receiptUsed after confirmation timeout' });
+            emit({ ...ev, state: 'confirmed', txHash: err.txHash, explorerUrl: err.txHash ? explorerTx(err.txHash) : undefined });
+            log('pay', `payout to ${p.ensName} confirmed on-chain (receiptUsed) after a confirmation timeout`);
+          } else {
+            unresolved = true;
+            this.journal?.append({ ...jr, state: 'unknown', txHash: err.txHash, note: 'confirmation timeout; outcome unknown' });
+            emit({ ...ev, state: 'pending', txHash: err.txHash, error: 'confirmation timed out; outcome unknown, reconciling against the on-chain receipt' });
+            log('warn', `payout to ${p.ensName}: confirmation timed out; outcome unknown, will reconcile via receiptUsed`);
+          }
+        } else {
+          this.journal?.append({ ...jr, state: 'failed', txHash: err.txHash, note: safeErr(err, 200) });
+          emit({ ...ev, state: 'failed', error: `${err.kind ?? 'error'}: ${safeErr(err)}`, txHash: err.txHash });
+          log('warn', `payout to ${p.ensName} failed: ${safeErr(err)}`);
+        }
       } finally { this.inflight.delete(receiptId); }
     }
-    if (!openErr) {
+    if (!openErr && unresolved) log('warn', 'job left open: a payout is unresolved; finalize happens after reconciliation');
+    else if (!openErr) {
       try {
         const f = await this.client.finalizeJob(jobId);
         log('pay', `job finalized on Tachi; unused budget refunded (${f.txHash.slice(0, 10)}…)`);
@@ -150,8 +174,11 @@ export class SettlementService {
   }
 
   /**
-   * Startup reconciliation of journaled intents with no outcome. Payout is idempotent on-chain
-   * (unique receiptId), so: simulate -> "receipt used" => already paid (hash unknown); otherwise re-attempt.
+   * Reconcile journaled intents/unknowns with no final outcome (startup + periodic).
+   * Order: (1) on-chain `receiptUsed` is authoritative for "already paid" (works after finalize, unlike simulation);
+   * (2) job missing / finalized without this receipt => truly unpaid => failed; (3) simulate, then re-attempt the
+   * payout (idempotent: unique receiptId). Unknown (timed-out) payouts get a grace period before any re-attempt.
+   * LIMITS: if the receipt-used read fails we leave the entry unresolved rather than guess.
    */
   async recoverJournal(log: (kind: 'pay' | 'warn', text: string) => void = () => {}): Promise<{ confirmed: number; failed: number; retried: number }> {
     const res = { confirmed: 0, failed: 0, retried: 0 };
@@ -159,22 +186,36 @@ export class SettlementService {
     const jobs = new Set<string>();
     for (const e of this.journal.pending()) {
       if (this.inflight.has(e.receiptId)) continue; // a live settle owns this receipt
-      const out = (state: JournalEntry['state'], extra: Partial<JournalEntry>) => this.journal!.append({ ...e, state, ...extra });
+      const settle = (state: JournalEntry['state'], extra: Partial<JournalEntry>) => {
+        const n = { ...e, state, ...extra }; this.journal!.append(n);
+        if (state === 'confirmed' || state === 'failed') this.onResolved?.(n);
+      };
       try {
-        const job = await this.client.getJob(e.jobId);
-        if (!job.exists) { out('failed', { note: 'job not on chain' }); res.failed++; continue; }
-        const reason = await this.client.simulatePayout({ jobId: e.jobId, receiptId: e.receiptId, recipient: e.recipient as `0x${string}`, amount: BigInt(e.amount) });
-        if (reason !== null && /receipt used/i.test(reason)) {
-          out('confirmed', { note: 'recovered: receipt already used on-chain (tx hash unknown)' }); res.confirmed++;
+        const used = await this.client.receiptUsed(e.receiptId);
+        if (used) {
+          settle('confirmed', { note: 'recovered: receiptUsed on-chain (tx hash may be unknown)' }); res.confirmed++;
           log('pay', `recovered ${e.receiptId}: already paid on-chain`); jobs.add(e.jobId); continue;
         }
-        if (reason !== null) { out('failed', { note: `recovery: ${reason}`.slice(0, 200) }); res.failed++; log('warn', `recovery of ${e.receiptId} not payable: ${reason}`); continue; }
-        const r = await this.client.payout({ jobId: e.jobId, receiptId: e.receiptId, recipient: e.recipient as `0x${string}`, amount: BigInt(e.amount) });
-        out('confirmed', { txHash: r.txHash, note: 'recovered: payout re-attempted after restart' }); res.retried++; res.confirmed++;
-        log('pay', `recovered ${e.receiptId}: payout sent (${r.txHash.slice(0, 10)}…)`); jobs.add(e.jobId);
-      } catch (err) { log('warn', `recovery of ${e.receiptId} errored (left as intent): ${safeErr(err)}`); }
+        if (e.state === 'unknown' && Date.now() - (e.ts ?? 0) < this.unknownGraceMs) continue; // tx may still mine
+        const job = await this.client.getJob(e.jobId);
+        if (!job.exists) { settle('failed', { note: 'job not on chain' }); res.failed++; continue; }
+        if (!job.open) { settle('failed', { note: 'job finalized without this receipt (not paid)' }); res.failed++; continue; }
+        const reason = await this.client.simulatePayout({ jobId: e.jobId, receiptId: e.receiptId, recipient: e.recipient as `0x${string}`, amount: BigInt(e.amount) });
+        if (reason !== null) { settle('failed', { note: `recovery: ${reason}`.slice(0, 200) }); res.failed++; log('warn', `recovery of ${e.receiptId} not payable: ${safeErr(reason)}`); continue; }
+        try {
+          const r = await this.client.payout({ jobId: e.jobId, receiptId: e.receiptId, recipient: e.recipient as `0x${string}`, amount: BigInt(e.amount) });
+          settle('confirmed', { txHash: r.txHash, note: 'recovered: payout re-attempted' }); res.retried++; res.confirmed++;
+          log('pay', `recovered ${e.receiptId}: payout sent (${r.txHash.slice(0, 10)}…)`); jobs.add(e.jobId);
+        } catch (pe) {
+          if ((pe as SettlementError).kind === 'timeout') { this.journal.append({ ...e, state: 'unknown', note: 'recovery payout timed out; outcome unknown' }); log('warn', `recovery payout for ${e.receiptId} timed out; will reconcile`); }
+          else throw pe;
+        }
+      } catch (err) { log('warn', `recovery of ${e.receiptId} errored (left unresolved): ${safeErr(err)}`); }
     }
-    for (const j of jobs) { try { await this.client.finalizeJob(j); } catch { /* already finalized or not open */ } }
+    for (const j of jobs) {
+      if ([...this.inflight].some((r) => r.startsWith(j + ':')) || this.journal.pending().some((x) => x.jobId === j)) continue; // not done with this job yet
+      try { await this.client.finalizeJob(j); } catch { /* already finalized or not open */ }
+    }
     return res;
   }
 }

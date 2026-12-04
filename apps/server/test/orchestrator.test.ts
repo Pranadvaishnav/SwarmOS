@@ -160,6 +160,7 @@ describe('journal replay idempotency', () => {
     journal.append({ jobId: 'job-1', receiptId: 'job-1:a', workerId: 'a', ensName: 'a.swarmos.eth', recipient: '0x' + '2'.repeat(40), amount: '100', budget: '1000', state: 'intent' });
     const client: any = {
       getJob: vi.fn(async () => ({ exists: true, open: true })),
+      receiptUsed: vi.fn(async () => sim === 'receipt used'),
       simulatePayout: vi.fn(async () => sim),
       payout: vi.fn(async () => ({ txHash: '0xabc', explorerUrl: '', status: 'confirmed' })),
       finalizeJob: vi.fn(async () => ({ txHash: '0xfin' })),

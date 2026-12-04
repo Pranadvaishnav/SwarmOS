@@ -10,6 +10,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { io } from 'socket.io-client';
+import { createHash } from 'node:crypto';
+import { schnorr } from '@noble/curves/secp256k1';
+import { evmAddressFromPubKey } from '@tachibtc/tachi-sdk-ts';
+import { workerProofMessage } from '@swarmos/shared';
 
 const PORT = 8796;
 const URL_ = `http://localhost:${PORT}`;
@@ -46,7 +50,10 @@ try {
   const W2 = await conn('worker2'); const j2 = await ackP(W2, 'room:join', { roomId: ra.roomId, role: 'worker' });
   const caps = { cores: 4, userAgentClass: 'desktop', benchItersPerMs: 500, maxConcurrent: 4 };
   await ackP(W1, 'worker:register', { label: 'claimer', capabilities: caps, ensName: 'victim.swarmos.eth', payoutAddress: '0x' + 'e'.repeat(40) });
-  await ackP(W2, 'worker:register', { label: 'minter', capabilities: caps, payoutAddress: '0x' + 'e'.repeat(40) }); // forces ENS issue -> RPC failure
+  // DECISIONS #12: issuance requires a key-ownership proof, so sign one (random throwaway key) to reach the issue -> RPC failure path.
+  const pk = schnorr.utils.randomPrivateKey(); const pub = Buffer.from(schnorr.getPublicKey(pk)).toString('hex'); const addr = evmAddressFromPubKey(pub).toLowerCase();
+  const sig = Buffer.from(schnorr.sign(createHash('sha256').update(workerProofMessage(ra.roomId, j2.nonce, addr), 'utf8').digest(), pk)).toString('hex');
+  await ackP(W2, 'worker:register', { label: 'minter', capabilities: caps, payoutAddress: addr, proof: { pubKey: pub, sig } }); // forces ENS issue -> RPC failure
   await sleep(15000); // resolution / issue / retry timeouts
   const state = (await ackP(await conn('ownerA2'), 'room:join', { roomId: ra.roomId, role: 'owner', ownerToken: ra.ownerToken }));
   check('owner rejoin works with token', state.ok === true);

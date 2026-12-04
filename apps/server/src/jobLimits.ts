@@ -33,3 +33,26 @@ export class JobLimiter {
     drop(this.room.get(roomId)); drop(this.global);
   }
 }
+
+/** Cap on fresh ENS subname issuance (each costs Sepolia gas): per room and global per hour. */
+export class IssueLimiter {
+  private room = new Map<string, number[]>();
+  private global: number[] = [];
+  private perRoom: number; private globalMax: number; private now: () => number;
+  constructor(o: { perRoomMax?: number; globalMax?: number; now?: () => number } = {}) {
+    const env = (k: string, d: number) => { const v = Number(process.env[k]); return Number.isFinite(v) && v > 0 ? v : d; };
+    this.perRoom = o.perRoomMax ?? env('ISSUE_MAX_PER_ROOM', 8);
+    this.globalMax = o.globalMax ?? env('ISSUE_MAX_GLOBAL_PER_HOUR', 60);
+    this.now = o.now ?? Date.now;
+  }
+  /** Reserve one issuance slot; false when a cap is hit. */
+  take(roomId: string): boolean {
+    const t = this.now() - 3_600_000;
+    while (this.global.length && this.global[0] <= t) this.global.shift();
+    const r = this.room.get(roomId) ?? [];
+    if (r.length >= this.perRoom || this.global.length >= this.globalMax) return false;
+    r.push(this.now()); this.room.set(roomId, r); this.global.push(this.now());
+    return true;
+  }
+  forget(roomId: string) { this.room.delete(roomId); }
+}

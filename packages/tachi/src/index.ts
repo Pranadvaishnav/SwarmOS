@@ -4,6 +4,7 @@ import { createTachiSender, explorerTx, SettlementError, type TxResult } from ".
 
 export { SettlementError, explorerTx, createTachiSender };
 export type { TxResult, TachiSender } from "./sender.js";
+export { verifyKeyProof } from "./proof.js";
 export { swarmSettlementAbi, swarmTokenAbi } from "./abi.js";
 
 export const toBytes32 = (s: string) => keccak256(toHex(s));
@@ -46,6 +47,11 @@ export function createSettlementClient(opts: SettlementClientOptions) {
     async allowance(owner: `0x${string}`, spender: `0x${string}`): Promise<bigint> {
       const out = await sender.read(opts.tokenAddress, encodeFunctionData({ abi: swarmTokenAbi, functionName: "allowance", args: [owner, spender] }));
       return decodeFunctionResult({ abi: swarmTokenAbi, functionName: "allowance", data: out as `0x${string}` }) as bigint;
+    },
+    /** On-chain `receiptUsed[receiptId]`: true iff a payout for this receipt already succeeded. */
+    async receiptUsed(receiptId: string): Promise<boolean> {
+      const out = await sender.read(opts.settlementAddress, encodeFunctionData({ abi: swarmSettlementAbi, functionName: "receiptUsed", args: [toBytes32(receiptId)] }));
+      return decodeFunctionResult({ abi: swarmSettlementAbi, functionName: "receiptUsed", data: out as `0x${string}` }) as boolean;
     },
     async getJob(jobId: string) {
       const out = await sender.read(opts.settlementAddress, encodeFunctionData({ abi: swarmSettlementAbi, functionName: "getJob", args: [toBytes32(jobId)] }));

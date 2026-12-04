@@ -1,6 +1,6 @@
 /** Binds scheduler + planner + rooms to Socket.IO emits. */
 import type { Server } from 'socket.io';
-import { EV, LIMITS, MandelbrotSpecSchema } from '@swarmos/shared';
+import { EV, LIMITS, MandelbrotSpecSchema, workerProofMessage } from '@swarmos/shared';
 import type { JobPlan, PaymentEvent, TaskAssigned, TileResult, WorkerPublic } from '@swarmos/shared';
 import { partition } from '@swarmos/compute';
 import { failedIdentity } from '@swarmos/ens';
@@ -10,18 +10,27 @@ import { costOf, formatUnits, parsePrice, toBaseUnits, worstCaseCost } from './p
 import { Scheduler, type Assignment, type Revoked, type CompleteResult } from './scheduler';
 import type { Room, RoomManager, WorkerRec, JobRun } from './rooms';
 import type { Planner } from './planner';
-import { JobLimiter, type JobLimitOpts } from './jobLimits';
+import { verifyKeyProof } from '@swarmos/tachi';
+import { JobLimiter, IssueLimiter, type JobLimitOpts } from './jobLimits';
 import { safeErr } from './errors';
 
-export interface OrchestratorOpts { replanDebounceMs?: number; maxReplans?: number; now?: () => number; limits?: JobLimitOpts; maxBudget?: number }
+export interface OrchestratorOpts { replanDebounceMs?: number; maxReplans?: number; now?: () => number; limits?: JobLimitOpts; issueLimits?: { perRoomMax?: number; globalMax?: number }; maxBudget?: number }
 const REPLAN_MIN_REMAINING = 0.2;
 
 export class Orchestrator {
   constructor(
     private io: Server, private rooms: RoomManager, private planner: Planner,
     private identity?: IdentityService, private settlement?: SettlementService, private opts: OrchestratorOpts = {},
-  ) { this.limiter = new JobLimiter(opts.limits); }
+  ) { this.limiter = new JobLimiter(opts.limits); this.issuer = new IssueLimiter(opts.issueLimits); }
+  /** True while the room must not be garbage-collected (job active, creating, or settlement in flight). */
+  isBusy(room: Room) {
+    const st = room.job?.pub.state;
+    return this.creating.has(room.id) || this.settling.has(room.id) || st === 'planning' || st === 'running' || st === 'settling';
+  }
+  forgetRoom(room: Room) { this.issuer.forget(room.id); if (room.job?.replanTimer) clearTimeout(room.job.replanTimer); }
   private limiter: JobLimiter;
+  private issuer: IssueLimiter;
+  private settling = new Set<string>();
   /** Rooms with a job:create in flight (set synchronously, before any await). */
   private creating = new Set<string>();
   private now() { return (this.opts.now ?? Date.now)(); }
@@ -138,14 +147,45 @@ export class Orchestrator {
     this.pump(room);
   }
 
+  /**
+   * Entry point for worker:register (DECISIONS #12). The proof is checked against the nonce bound to this socket session
+   * (not consumed: the client re-registers when concurrency changes). Identity is established ONCE per session;
+   * later registers only update label/capabilities and never re-issue, re-resolve or downgrade identity.
+   */
+  async registerIdentity(room: Room, w: WorkerRec, data: { ensName?: string; payoutAddress?: string; proof?: { pubKey: string; sig: string } }) {
+    if (!this.identity?.enabled || w.identityEstablished) return;
+    const proofOk = !!(w.nonce && data.proof && data.payoutAddress &&
+      verifyKeyProof(workerProofMessage(room.id, w.nonce, data.payoutAddress), data.proof, data.payoutAddress));
+    if (proofOk) w.identityEstablished = true;
+    await this.establishIdentity(room, w, { ensName: data.ensName, payoutAddress: data.payoutAddress as `0x${string}` | undefined, proofOk });
+  }
+
   /** Resolve (or issue, then resolve) a worker's ENS identity. Never blocks the socket handler. */
-  async establishIdentity(room: Room, w: WorkerRec, claim: { ensName?: string; payoutAddress?: `0x${string}` }) {
+  async establishIdentity(room: Room, w: WorkerRec, claim: { ensName?: string; payoutAddress?: `0x${string}`; proofOk?: boolean }) {
     const ids = this.identity;
     if (!ids?.enabled) return;
     if (w.pub.identityStatus === 'issuing' || w.pub.identityStatus === 'resolving') return;
-    let name = claim.ensName ?? w.pub.identity?.ensName;
+    const deny = (ensName: string, reason: string) => {
+      w.pub.identity = { ensName, payoutAddress: null, workloads: [], price: null, endpoint: null, resolvedAt: Date.now(), network: 'sepolia', eligible: false, reason, records: {} };
+      w.pub.identityStatus = 'failed'; w.proofDenied = true;
+      this.log(room, 'warn', `${w.pub.label}: ${reason} (not eligible for payment)`);
+      if (room.workers.get(w.pub.workerId) === w) this.syncWorker(room, w);
+    };
+    // DECISIONS #12: no name is issued or accepted without proof of control of the payout key.
+    if (!claim.proofOk || !claim.payoutAddress) return deny(claim.ensName ?? w.pub.label, 'payout key proof missing/invalid');
+    w.provenAddress = claim.payoutAddress.toLowerCase(); w.proofDenied = false;
+    const prior = w.pub.identity?.ensName; // placeholder identities carry the device label (no dot): not a name
+    let name = claim.ensName ?? (prior?.includes('.') ? prior : undefined);
+    const returning = !!name;
     try {
       if (!name && claim.payoutAddress && ids.canIssue) {
+        if (!this.issuer.take(room.id)) {
+          w.pub.identity = { ensName: w.pub.label, payoutAddress: null, workloads: [], price: null, endpoint: null, resolvedAt: Date.now(), network: 'sepolia', eligible: false, reason: 'identity unavailable — issuance limit reached', records: {} };
+          w.pub.identityStatus = 'failed';
+          this.log(room, 'warn', `ENS issuance limit reached: ${w.pub.label} registered without a fresh name (not eligible for payment)`);
+          this.syncWorker(room, w);
+          return;
+        }
         w.pub.identityStatus = 'issuing'; this.pushWorker(room, w);
         this.log(room, 'identity', `minting ENS identity for ${w.pub.label} under ${ids.parent} (Sepolia)…`);
         const out = await ids.issue(w.pub.label, claim.payoutAddress);
@@ -155,6 +195,15 @@ export class Orchestrator {
       if (!name) { w.pub.identityStatus = 'none'; this.pushWorker(room, w); return; }
       w.pub.identityStatus = 'resolving'; this.pushWorker(room, w);
       const id = await ids.resolve(name, true);
+      if (id.eligible && id.payoutAddress?.toLowerCase() !== claim.payoutAddress.toLowerCase()) {
+        // The proven key is not the one this name pays: refuse (no mint, no impersonation of someone else's name).
+        w.pub.identity = { ...id, eligible: false, reason: 'ENS ownership proof failed' };
+        w.pub.identityStatus = 'failed'; w.proofDenied = true;
+        this.log(room, 'warn', `${name}: ENS ownership proof failed — resolved payout address differs from the key this worker proved`);
+        this.syncWorker(room, w);
+        return;
+      }
+      if (returning && id.eligible) this.log(room, 'identity', `re-verified returning worker ${name} (key proof ok)`);
       w.pub.identity = id;
       w.pub.identityStatus = id.eligible ? 'resolved' : 'failed';
       this.log(room, 'identity', id.eligible
@@ -295,12 +344,13 @@ export class Orchestrator {
     this.log(room, 'think', `planning job: "${prompt}" (budget ${budget})`);
     // Live ENS re-verification at recruitment time (records may have changed since join).
     if (this.identity?.enabled) {
-      const named = [...room.workers.values()].filter((w) => w.pub.sharing && w.pub.identity?.ensName);
+      const named = [...room.workers.values()].filter((w) => w.pub.sharing && w.pub.identity?.ensName && !w.proofDenied);
       await Promise.all(named.map(async (w) => {
         const before = w.pub.identity!.eligible;
         const nm = w.pub.identity!.ensName;
         // resolve() must not throw, but a failure here would strand the job in 'planning' with escrow reserved.
         const id = await this.identity!.resolve(nm, true).catch((e) => failedIdentity(nm, 'resolution error: ' + safeErr(e), 'sepolia', Date.now()));
+        if (id.eligible && w.provenAddress && id.payoutAddress?.toLowerCase() !== w.provenAddress) { id.eligible = false; id.reason = 'ENS ownership proof failed'; }
         w.pub.identity = id; w.pub.identityStatus = id.eligible ? 'resolved' : 'failed';
         if (before !== id.eligible) this.log(room, 'identity', `${id.ensName} eligibility changed via ENS: ${id.eligible ? 'eligible' : 'excluded — ' + id.reason}`);
         this.pushWorker(room, w);
@@ -448,24 +498,39 @@ export class Orchestrator {
     job.pub.spent = job.spent.toString();
   }
 
+  private emitPayment(room: Room, p: PaymentEvent) {
+    const i = room.payments.findIndex((x) => x.paymentId === p.paymentId);
+    const was = i >= 0 ? room.payments[i].state : null;
+    if (i >= 0) room.payments[i] = p; else room.payments.push(p);
+    if (room.payments.length > 200) room.payments.shift();
+    if (p.state === 'confirmed' && was !== 'confirmed') {
+      const w = room.workers.get(p.workerId);
+      if (w) { w.pub.earned = (BigInt(w.pub.earned || '0') + BigInt(p.amount)).toString(); this.pushWorker(room, w); }
+    }
+    const ev = p.state === 'pending' ? EV.paymentPending : p.state === 'confirmed' ? EV.paymentConfirmed : EV.paymentFailed;
+    this.toAll(room, ev, p);
+  }
+  /** A journal reconciliation resolved a previously pending (unknown) payout: update its UI state. */
+  resolvePayment(e: { jobId: string; workerId: string; state: string; txHash?: string; note?: string }) {
+    if (e.state !== 'confirmed' && e.state !== 'failed') return;
+    for (const room of this.rooms.all()) {
+      const p = room.payments.find((x) => x.jobId === e.jobId && x.workerId === e.workerId && x.state === 'pending');
+      if (!p) continue;
+      this.emitPayment(room, { ...p, state: e.state, txHash: e.txHash ?? p.txHash, error: e.state === 'failed' ? (e.note ?? 'payout not made') : undefined });
+      this.log(room, e.state === 'confirmed' ? 'pay' : 'warn', `payout to ${p.ensName} ${e.state} after reconciliation against the on-chain receipt`);
+    }
+  }
+
   private async settle(room: Room, job: JobRun) {
-    const emit = (p: PaymentEvent) => {
-      const i = room.payments.findIndex((x) => x.paymentId === p.paymentId);
-      if (i >= 0) room.payments[i] = p; else room.payments.push(p);
-      if (room.payments.length > 200) room.payments.shift();
-      if (p.state === 'confirmed') {
-        const w = room.workers.get(p.workerId);
-        if (w) { w.pub.earned = (BigInt(w.pub.earned || '0') + BigInt(p.amount)).toString(); this.pushWorker(room, w); }
-      }
-      const ev = p.state === 'pending' ? EV.paymentPending : p.state === 'confirmed' ? EV.paymentConfirmed : EV.paymentFailed;
-      this.toAll(room, ev, p);
-    };
+    this.settling.add(room.id);
+    const emit = (p: PaymentEvent) => this.emitPayment(room, p);
     const payees = [...job.payees.values()].filter((p) => p.amount > 0n);
     try {
       await this.settlement!.settleJob(job.pub.jobId, job.budget, payees, emit, (k, t) => this.log(room, k, t));
     } finally {
       if (room.job === job && job.pub.state === 'settling') { job.pub.state = 'completed'; this.pushJob(room); }
       this.log(room, 'done', `settlement finished for ${job.pub.jobId}`);
+      this.settling.delete(room.id);
     }
   }
 

@@ -9,7 +9,7 @@ import path from 'node:path';
 
 export interface JournalEntry {
   jobId: string; receiptId: string; workerId: string; ensName: string; recipient: string;
-  amount: string; budget: string; state: 'intent' | 'confirmed' | 'failed'; txHash?: string; note?: string; ts?: number;
+  amount: string; budget: string; /** unknown = payout timed out; tx may still mine, reconciled via on-chain receiptUsed. */ state: 'intent' | 'unknown' | 'confirmed' | 'failed'; txHash?: string; note?: string; ts?: number;
 }
 
 export class Journal {
@@ -31,5 +31,5 @@ export class Journal {
     }
     return out;
   }
-  pending(): JournalEntry[] { return [...this.load().values()].filter((e) => e.state === 'intent'); }
+  pending(): JournalEntry[] { return [...this.load().values()].filter((e) => e.state === 'intent' || e.state === 'unknown'); }
 }

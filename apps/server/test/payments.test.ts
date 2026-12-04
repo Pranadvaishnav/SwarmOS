@@ -44,6 +44,7 @@ function fakeClient(over: Record<string, unknown> = {}) {
     finalizeJob: vi.fn(async () => ({ txHash: '0xfinal' })),
     getJob: vi.fn(async () => ({ exists: true, open: true })),
     simulatePayout: vi.fn(async () => null),
+    receiptUsed: vi.fn(async () => false),
     allowance: vi.fn(async () => 10n ** 30n), balanceOf: vi.fn(async () => 10n ** 30n),
     ...over,
   } as any;
@@ -98,25 +99,23 @@ async function finish(h: ReturnType<typeof harness>, workers: WorkerRec[]) {
 
 // ───────────────────────── Q1 recipient integrity
 describe('Q1 recipient integrity', () => {
-  it('claimed ensName of someone else: recipient is that ENS name\'s address, never the claimed payoutAddress', async () => {
+  it('claimed ensName of someone else (even with a valid proof of the attacker key): ineligible, never paid, no mint', async () => {
     const h = harness({ records: { 'victim.swarmos.eth': ident('victim.swarmos.eth', VICTIM) } });
     const w = h.add('m', null);
-    await h.orch.establishIdentity(h.room, w, { ensName: 'victim.swarmos.eth', payoutAddress: ATTACKER });
-    expect(w.pub.identity!.payoutAddress).toBe(VICTIM);
-    expect(h.svc.issue).not.toHaveBeenCalled(); // claimed payoutAddress ignored when a name is given
+    await h.orch.establishIdentity(h.room, w, { ensName: 'victim.swarmos.eth', payoutAddress: ATTACKER, proofOk: true });
+    expect(w.pub.identity!.eligible).toBe(false); expect(w.pub.identity!.reason).toBe('ENS ownership proof failed');
+    expect(h.svc.issue).not.toHaveBeenCalled();
     h.orch['planner'] = { plan: async () => planFor(['m']) };
     await run(h); await finish(h, [w]);
-    const p = payouts(h);
-    expect(p).toHaveLength(1); expect(p[0].recipient).toBe(VICTIM); expect(p[0].recipient).not.toBe(ATTACKER);
+    expect(payouts(h)).toHaveLength(0);
   });
-
   it('re-register with a different name/address AFTER first accepted tile does not redirect the payout', async () => {
     const h = harness({ records: { 'a.swarmos.eth': ident('a.swarmos.eth', HONEST), 'evil.swarmos.eth': ident('evil.swarmos.eth', ATTACKER) },
       planner: { plan: async () => planFor(['w']) } });
     const w = h.add('w', ident('a.swarmos.eth', HONEST));
     await run(h);
     const first = h.assignments('w')[0]; h.complete(w, first); // snapshot taken here
-    await h.orch.establishIdentity(h.room, w, { ensName: 'evil.swarmos.eth', payoutAddress: ATTACKER });
+    await h.orch.establishIdentity(h.room, w, { ensName: 'evil.swarmos.eth', payoutAddress: ATTACKER, proofOk: true });
     expect(w.pub.identity!.payoutAddress).toBe(ATTACKER); // identity view changed...
     await finish(h, [w]);
     const p = payouts(h);
@@ -129,7 +128,7 @@ describe('Q1 recipient integrity', () => {
     await run(h);
     h.complete(w, h.assignments('w')[0]);
     h.records['a.swarmos.eth'] = ident('a.swarmos.eth', ATTACKER, '1');
-    await h.orch.establishIdentity(h.room, w, {});
+    await h.orch.establishIdentity(h.room, w, { payoutAddress: ATTACKER, proofOk: true });
     await finish(h, [w]);
     expect(payouts(h)[0].recipient).toBe(HONEST);
   });
@@ -142,7 +141,7 @@ describe('Q1 recipient integrity', () => {
     h.orch.workerLeft(h.room, w);
     const rec = h.rooms.addWorker(h.room, 's-new', 'tok-w')!; // sessionToken restore
     expect(rec.pub.workerId).toBe('w');
-    await h.orch.establishIdentity(h.room, rec, { ensName: 'evil.swarmos.eth' });
+    await h.orch.establishIdentity(h.room, rec, { ensName: 'evil.swarmos.eth', payoutAddress: ATTACKER, proofOk: true });
     rec.pub.sharing = true; h.orch.syncWorker(h.room, rec);
     await finish(h, [rec]);
     const p = payouts(h);
@@ -201,7 +200,7 @@ describe('Q2 amount integrity', () => {
     await run(h);
     h.complete(w, h.assignments('w')[0]);
     const rate = h.room.job!.payees.get('w')!.pricePerGI;
-    await h.orch.establishIdentity(h.room, w, { ensName: 'pricey.swarmos.eth' });
+    await h.orch.establishIdentity(h.room, w, { ensName: 'pricey.swarmos.eth', payoutAddress: ATTACKER, proofOk: true });
     expect(h.room.job!.sched!.activeFor('w')).toBe(0); // revoked: ineligible now
     expect(h.room.job!.payees.get('w')!.pricePerGI).toBe(rate);
   });
@@ -283,6 +282,7 @@ describe('Q3 ineligible / unresolved workers', () => {
 describe('Q4 settlement failure handling', () => {
   const finishWith = async (client: any) => {
     const h = harness({ client, planner: { plan: async () => planFor(['w']) } });
+    h.settlement.onResolved = (e: any) => h.orch.resolvePayment(e);
     const w = h.add('w', ident('w.swarmos.eth', HONEST));
     await run(h); await finish(h, [w]);
     return h;
@@ -295,9 +295,49 @@ describe('Q4 settlement failure handling', () => {
     expect([...h.journal.load().values()].map((e) => e.state)).toEqual(['failed']);
     expect(h.room.workers.get('w')!.pub.earned).toBe('0');
   });
-  it('receipt timeout -> failed (never confirmed) and earnings not credited', async () => {
-    const h = await finishWith(fakeClient({ payout: vi.fn(async () => { const e: any = new Error('no receipt for 0xabc within 120000ms'); e.kind = 'timeout'; e.txHash = '0xabc'; throw e; }) }));
-    expect(states(h)).toEqual(['failed']); expect(h.room.workers.get('w')!.pub.earned).toBe('0');
+  const timeoutErr = () => { const e: any = new Error('no receipt for 0xabc within 120000ms'); e.kind = 'timeout'; e.txHash = '0xabc'; return e; };
+  it('P8: receipt timeout, receiptUsed false -> stays pending/unknown (never failed or confirmed), job left open', async () => {
+    const h = await finishWith(fakeClient({ payout: vi.fn(async () => { throw timeoutErr(); }) }));
+    expect(states(h)).toEqual(['pending']); expect(h.room.workers.get('w')!.pub.earned).toBe('0');
+    expect([...h.journal.load().values()].map((e) => e.state)).toEqual(['unknown']);
+    expect(h.client.finalizeJob).not.toHaveBeenCalled();
+  });
+  it('P8: receipt timeout but receiptUsed true -> confirmed', async () => {
+    const h = await finishWith(fakeClient({ payout: vi.fn(async () => { throw timeoutErr(); }), receiptUsed: vi.fn(async () => true) }));
+    expect(states(h)).toEqual(['confirmed']); expect(h.room.payments[0].txHash).toBe('0xabc');
+  });
+  it('P8: unknown payout later mined -> reconciliation confirms, UI updated, job finalized', async () => {
+    const h = await finishWith(fakeClient({ payout: vi.fn(async () => { throw timeoutErr(); }) }));
+    h.settlement.unknownGraceMs = 0;
+    h.client.receiptUsed.mockResolvedValue(true);
+    await h.settlement.recoverJournal();
+    expect(states(h)).toEqual(['confirmed']); expect(h.room.workers.get('w')!.pub.earned).not.toBe('0');
+    expect(h.client.payout).toHaveBeenCalledTimes(1); expect(h.client.finalizeJob).toHaveBeenCalledTimes(1);
+  });
+  it('P8: unknown payout inside grace window is left alone; after grace + still unpaid it is re-attempted', async () => {
+    const h = await finishWith(fakeClient({ payout: vi.fn(async () => { throw timeoutErr(); }) }));
+    await h.settlement.recoverJournal();
+    expect(h.client.payout).toHaveBeenCalledTimes(1);
+    h.settlement.unknownGraceMs = 0; h.client.payout.mockResolvedValueOnce({ txHash: '0xr', explorerUrl: '' });
+    await h.settlement.recoverJournal();
+    expect(h.client.payout).toHaveBeenCalledTimes(2); expect(states(h)).toEqual(['confirmed']);
+  });
+  it('P8: finalized job + receiptUsed true is confirmed (simulation would say job not open)', async () => {
+    const h = harness({ client: fakeClient({ receiptUsed: vi.fn(async () => true), getJob: vi.fn(async () => ({ exists: true, open: false })), simulatePayout: vi.fn(async () => 'job not open') }) });
+    h.journal.append({ jobId: 'j', receiptId: 'j:w', workerId: 'w', ensName: 'w', recipient: HONEST, amount: '5', budget: '10', state: 'intent' });
+    const r = await h.settlement.recoverJournal();
+    expect(r.confirmed).toBe(1); expect(h.client.payout).not.toHaveBeenCalled();
+  });
+  it('P8: finalized job + receiptUsed false is failed (truly unpaid)', async () => {
+    const h = harness({ client: fakeClient({ getJob: vi.fn(async () => ({ exists: true, open: false })) }) });
+    h.journal.append({ jobId: 'j', receiptId: 'j:w', workerId: 'w', ensName: 'w', recipient: HONEST, amount: '5', budget: '10', state: 'intent' });
+    expect((await h.settlement.recoverJournal()).failed).toBe(1); expect(h.client.payout).not.toHaveBeenCalled();
+  });
+  it('P8: receiptUsed read failing leaves the entry unresolved (no guess)', async () => {
+    const h = harness({ client: fakeClient({ receiptUsed: vi.fn(async () => { throw new Error('rpc'); }) }) });
+    h.journal.append({ jobId: 'j', receiptId: 'j:w', workerId: 'w', ensName: 'w', recipient: HONEST, amount: '5', budget: '10', state: 'intent' });
+    await h.settlement.recoverJournal();
+    expect(h.journal.pending()).toHaveLength(1); expect(h.client.payout).not.toHaveBeenCalled();
   });
   it('escrow (openJob) failure -> every payment failed, no payout attempted', async () => {
     const h = await finishWith(fakeClient({ openJob: vi.fn(async () => { throw new Error('escrow dead'); }) }));
@@ -427,7 +467,7 @@ describe('Q6 info leaks via logs / payment events / state', () => {
     h.svc.canIssue = true; h.svc.issue = vi.fn(async () => { throw leaky('issue'); });
     const w = h.add('w', ident('w.swarmos.eth', HONEST));
     const fresh = h.add('fresh', null, false);
-    await h.orch.establishIdentity(h.room, fresh, { payoutAddress: ATTACKER });
+    await h.orch.establishIdentity(h.room, fresh, { payoutAddress: ATTACKER, proofOk: true });
     await run(h);
     const j = h.add('j', ident('j.swarmos.eth', HONEST)); h.orch.syncWorker(h.room, j); await tick(10);
     await finish(h, [w, j]);
