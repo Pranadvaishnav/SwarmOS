@@ -159,7 +159,7 @@ export function WorkerView({ roomId }: { roomId: string }) {
         {err && <div className="banner bad" role="alert">Cannot join this swarm: {status.slice(7)}</div>}
         {status === 'reconnecting' && <div className="banner bad" role="status"><span className="dot" />Connection lost. Reconnecting; sharing is paused until you opt in again.</div>}
 
-        <MeStrip me={me} sharing={sharing} />
+        <MeStrip me={me} sharing={sharing} payments={payments} />
 
         <ArrivalCard jobs={jobs} recent={recent} rendered={done} owner={orchestrator} max={conc} />
 

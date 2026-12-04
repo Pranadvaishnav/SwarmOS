@@ -37,18 +37,15 @@ export function ArrivalCard({ jobs, recent, rendered, owner, max }: Props) {
       </AnimatePresence>
       <div className="arrival-body">
         <span className="eyebrow">{working ? 'agent has arrived' : 'agent has left'}</span>
-        {live.map(([id, j]) => {
-          const pct = Math.round(Math.min(1, Math.max(0, j.fraction)) * 100);
-          return (
-            <div key={id} className="arrival-task">
-              <div className="row">
-                <span>Rendering tile <b className="mono">{j.taskId}</b> for <span className="mono ens">{j.owner}</span></span>
-                <span className="spacer" /><span className="mono dim">{pct}%</span>
-              </div>
-              <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={`Tile ${j.taskId} progress`}><i style={{ width: pct + '%' }} /></div>
+        {working && (
+          <div className="arrival-task">
+            <div className="row">
+              <span>Rendering {live.length} tile{live.length === 1 ? '' : 's'} for <span className="mono ens">{name}</span></span>
+              <span className="spacer" /><span className="mono dim">{live.map(([, j]) => j.taskId).join(' ')}</span>
             </div>
-          );
-        })}
+            <div className="shimmer" role="progressbar" aria-label="Tiles in flight" aria-busy="true"><i /></div>
+          </div>
+        )}
         {rendered > 0 && (
           <>
             <span className="dim">{rendered} tile{rendered === 1 ? '' : 's'} rendered for <span className="mono ens">{name}</span></span>
