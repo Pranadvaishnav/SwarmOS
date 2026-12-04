@@ -11,11 +11,10 @@ Updated 2026-12-05 (IST morning). Deadline: 2026-12-06 17:30 IST (12:00 UTC).
 - Worker failure recovery — LIVE VERIFIED (--drop-one).
 
 ## In flight
-- Backend agent: escrow-capacity guard (bounded 200 tSWARM approval), public job rate limits, /api/version build provenance, dup log fix, `--drop-one` worker-failure e2e.
-- ENS agent: orchestrator agent-endpoint[web] = public URL; ETH remaining; full tx hashes in deployments.
-- Frontend agent: live-flow screenshots (owner desktop, worker phone) + visual fixes.
+- Backend: P8 receiptUsed-first journal recovery, P9 room TTL, P10 ENS issuance caps, DECISIONS #12 server-side key-ownership proof (web side committed 11f2597).
+- Public deploy at 6bedf5c (security fixes P1–P7 live, /api/version verified).
 
 ## Next (architect)
-1. Review + commit agent work; final Railway redeploy (clean HEAD snapshot + build-info.json) and verify /api/version commit hash, ENS+settlement enabled on public infra.
-2. Public live paid run against the Railway URL; physical-device procedure for the human.
-3. Security regression on ENS/payment boundaries; README/SECURITY live-evidence update; Sonnet judge review; demo script; partner descriptions; submission checklist.
+1. Commit backend work → redeploy → public 2-browser paid run (--require-payments) → evidence.
+2. Human: physical-device run and demo video (docs/DEMO_SCRIPT.md).
+3. Final docs pass (P8–P10 + proof status), submission checklist.

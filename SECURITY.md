@@ -74,7 +74,14 @@ Assets: the coordinator's Tachi key (test funds), the ENS issuer key (test names
 - Secrets are read from environment variables (`.env`, gitignored; `.env.example` contains names only, no values). The Tachi and ENS server keys are not sent to the planner, to workers, or to the browser by the code paths reviewed for this document.
 
 ### 12. Worker-held payout key (test only)
-- Each worker browser generates a Tachi test key and sends only its derived address (`payoutAddress`). The ENS issuer publishes that address; settlement pays the ENS-resolved value. The private key stays in the browser (see limitations).
+- Each worker browser generates a Tachi test key and sends only its derived address (`payoutAddress`). The coordinator (ENS issuer) publishes that address; settlement pays the ENS-resolved value. The private key stays in the browser (see limitations).
+- **In progress (DECISIONS.md #12):** a BIP-340 Schnorr proof of control over a single-use nonce is to be required before a name is issued, and returning devices re-claim their name. Not yet verified in EVIDENCE.md. Until it lands, a worker can claim an ENS name it does not own (REPORT.md P10).
+
+### 13. Public playground protections (implemented, unit-tested)
+- Escrow capacity guard: a job fails before compute if the funder allowance or balance (minus in-flight escrow) cannot cover it, with an honest reason; capacity is exposed in `/api/infra`.
+- Job limits: 5 jobs per 10 minutes per room and 30 per hour globally (`apps/server/src/jobLimits.ts`). `DEMO_MAX_BUDGET` defaults to 5 in production and can only lower the cap.
+- Errors sent to clients are reduced to their first line with URLs and keys redacted (`errors.ts`), so RPC URLs and API keys are not broadcast to rooms (REPORT.md P4).
+- `/api/version` reports build provenance; use it for the exact deployed commit.
 
 ## Security test result
 
@@ -91,11 +98,31 @@ Findings fixed during this run:
 
 The 6 INFO results are observations, not failures.
 
-**Not covered by this run:** ENS spoofing and payout-recipient paths, and payment confirmation (ENS and settlement were disabled with `ENS_DISABLED=1 SETTLEMENT_DISABLED=1`). These are covered by ENS and Tachi unit tests, by the live Tachi smoke test (on-chain duplicate payout reverted with `receipt used`), and by the live milestone D run, where payout recipients were independently confirmed to equal the ENS-resolved addresses (docs/EVIDENCE.md). A targeted adversarial pass over the live ENS/payment boundary is still pending.
+**Not covered by this run:** ENS spoofing and payout-recipient paths, and payment confirmation (ENS and settlement were disabled with `ENS_DISABLED=1 SETTLEMENT_DISABLED=1`). These are covered by ENS and Tachi unit tests, by the live Tachi smoke test (on-chain duplicate payout reverted with `receipt used`), and by the live milestone D run, where payout recipients were independently confirmed to equal the ENS-resolved addresses (docs/EVIDENCE.md). The ENS and payment boundary has its own regression suite; see the next section.
+
+## Payments and ENS boundary findings
+
+Source: `tests/security/REPORT.md`, section "Payments / ENS boundary regression". Evidence: `apps/server/test/payments.test.ts` (40 vitest tests, mocked ENS and Tachi clients) and `tests/security/payments.mjs` (live server with ENS and settlement enabled, 12 checks). Regression: `npm test` 117 pass, typecheck clean, adversarial suite still 121 PASS / 0 FAIL / 6 INFO. Before the fixes, 14 payments tests and the live canary check failed.
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| P1 | High | Cancelled job never finalized escrow, so each create and cancel could lock budget on-chain | Fixed |
+| P2 | High | `job:create` race let concurrent creates each open escrow and orphan the previous job | Fixed |
+| P3 | Medium | Escrow reservation read-then-reserve across an await could over-reserve the allowance | Fixed (serialized) |
+| P4 | Medium | Viem error text, including RPC URLs with API keys, was broadcast to room members | Fixed (`safeErr`) |
+| P5 | Medium | Recovery and live settlement could race on the same receipt | Fixed (in-flight set) |
+| P6 | Low | A dropped worker stuck in `resolving` or `issuing` could not re-register | Fixed |
+| P7 | Low | Orchestrator trusted planner bounds, NaN weights and sub-micro budgets | Fixed |
+| P8 | Medium | Recovery cannot tell "already paid" once the job is finalized, so a paid but unjournaled receipt can be journaled `failed` | Open in REPORT.md; being fixed, not yet verified |
+| P9 | Medium | Rooms are never evicted, so one client can fill the registry (`MAX_ROOMS=200`) | Open in REPORT.md; being fixed, not yet verified |
+| P10 | Low | A worker can claim any ENS name, so it can impersonate that name in the UI; unnamed registrations mint names with no global cap | Open in REPORT.md; being fixed (see ownership proof above), not yet verified |
+| P11 | Info | Payee snapshot uses the register-time ENS read; a late or reconnected worker may use a stale read | Open, accepted trade-off |
+
+Payout recipient is always the ENS-resolved address; a claimed `payoutAddress` is ignored when a name is given, and the snapshot prevents later redirection.
 
 ## Known limitations
 
-1. **Centralized coordinator.** One server schedules tiles, verifies results, holds the settlement key, and issues ENS subnames. It is a single point of trust and of failure. It is not decentralized.
+1. **Centralized coordinator.** One server schedules tiles, spot-checks results, holds the settlement key, and issues ENS subnames. It is a single point of trust and of failure. It is not decentralized.
 2. **Spot-checks are not proof of computation.** Each tile is verified by recomputing 24 sampled pixels. Detection is probabilistic: a forgery that is wrong on a fraction `f` of pixels passes with probability about `(1-f)^24`. Sampled spot-checks are coordinator-based verification, **not** a trustless proof that the work was done.
 3. **Browser test wallet key in localStorage.** The worker's Tachi test key is stored in the browser's `localStorage` (`apps/web/src/wallet.ts`). That is not secure key storage. Use test assets only.
 4. **ENS scoped permission is resolver-wide, not per subname.** The ENSv2 scoped `ROLE_SET_TEXT` grant applies to one text key on every name the parent resolver serves, not to a single worker subname. An operator with that grant could blank a workload record on a sibling worker. Per-worker isolation would need one resolver per worker. The permission demo ran live on Sepolia (grant, blank → ineligible, restore → eligible; deployments/ens-permission-demo.json); the "operator cannot change the payout address" check was an `eth_call` simulation that reverted, not a broadcast transaction.
@@ -104,6 +131,7 @@ The 6 INFO results are observations, not failures.
 7. **Owner token as bearer secret.** The owner token authorizes job actions for the room; there is no account system, and token distribution is the owner's responsibility.
 8. **Rate limits are per socket.** A client that opens many sockets gets more capacity. Session rebinding was not attacked in the adversarial suite.
 9. **Timing-based tests** (stale assignment, rate limiting) can flake on slow machines.
+10. **Public playground.** The public URL accepts anonymous rooms and devices. Each name issued costs Sepolia gas paid by the issuer, and job limits are per room and global, not per IP (REPORT.md P9, P10).
 
 ## Reporting
 
