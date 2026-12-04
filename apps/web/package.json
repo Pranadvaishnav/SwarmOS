@@ -10,8 +10,10 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@noble/curves": "^1.9.7",
     "@swarmos/compute": "*",
     "@swarmos/shared": "*",
+    "@tachibtc/tachi-sdk-ts": "^0.3.0",
     "motion": "^15.0.1",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",

@@ -1,0 +1,52 @@
+import { useRef } from 'react';
+import type { CanvasSink } from '../../lib/useOwnerRoom';
+import { useOwnerRoom } from '../../lib/useOwnerRoom';
+import { SwarmStage } from '../swarm/SwarmStage';
+import { Banners } from './Banners';
+import { CanvasStage } from './CanvasStage';
+import { Composer } from './Composer';
+import { JoinPanel } from './JoinPanel';
+import { AgentLog } from './AgentLog';
+import { PaymentsPanel } from './PaymentsPanel';
+import { InfraChips } from './InfraChips';
+import { StatusStrip } from './StatusStrip';
+
+export function OwnerView({ roomId }: { roomId: string }) {
+  const sink = useRef<CanvasSink | null>(null);
+  const r = useOwnerRoom(roomId, sink);
+  const active = r.job?.state === 'planning' || r.job?.state === 'running';
+  const spec = r.plan?.spec ?? null;
+  const live = r.conn === 'connected';
+
+  return (
+    <div className="shell">
+      <header className="topbar">
+        <a href="#/" className="brand"><span className="mark" aria-hidden />SwarmOS</a>
+        <span className="tag">Your agent. A thousand computers.</span>
+        <span className="spacer" />
+        <span className="room mono">room {roomId}</span>
+        <span className={'conn ' + r.conn} role="status"><i aria-hidden />{live ? 'live' : r.conn}</span>
+      </header>
+
+      <Banners conn={r.conn} error={r.error} job={r.job} workers={r.workers} log={r.log} />
+
+      <main className="owner">
+        <div className="col-main">
+          <StatusStrip job={r.job} workers={r.workers} />
+          <SwarmStage orchestrator={r.orchestrator} workers={r.workers} active={active} ping={r.ping} pulses={r.pulses} onPulseDone={r.dropPulse} />
+          <section className="panel flat" aria-labelledby="h-out">
+            <h2 id="h-out">Output {spec && <small className="mono">{spec.width}×{spec.height} · {spec.palette} · {spec.maxIter} iter · {spec.tileSize}px tiles</small>}</h2>
+            <CanvasStage ref={sink} spec={spec} done={r.job?.state === 'completed'} />
+          </section>
+        </div>
+        <aside className="col-side">
+          <Composer active={active} ready={live} planSummary={r.plan ? `${r.plan.summary} (${r.plan.planner} planner)` : undefined} />
+          <JoinPanel roomId={roomId} workerCount={r.workers.length} />
+          <PaymentsPanel payments={r.payments} />
+          <AgentLog lines={r.log} />
+        </aside>
+      </main>
+      <InfraChips infra={r.infra} />
+    </div>
+  );
+}

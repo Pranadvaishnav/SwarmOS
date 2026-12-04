@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { OwnerView } from './components/OwnerView';
-import { WorkerView } from './components/WorkerView';
-import { getSocket, store } from './socket';
+import { Landing } from './components/Landing';
+import { OwnerView } from './components/owner/OwnerView';
+import { WorkerView } from './components/worker/WorkerView';
 
 function route() {
   const q = new URLSearchParams(location.search);
@@ -20,30 +20,6 @@ export function App() {
     return () => window.removeEventListener('hashchange', f);
   }, []);
   if (r.kind === 'worker') return <WorkerView roomId={r.roomId} />;
-  if (r.kind === 'owner') return <OwnerView roomId={r.roomId} />;
+  if (r.kind === 'owner') return <OwnerView key={r.roomId} roomId={r.roomId} />;
   return <Landing />;
-}
-
-function Landing() {
-  const [err, setErr] = useState('');
-  const resume = store.get('swarm:lastOwnerRoom');
-  const create = () => {
-    getSocket().emit('room:create', (res: { ok: boolean; roomId?: string; ownerToken?: string; error?: string }) => {
-      if (!res.ok || !res.roomId || !res.ownerToken) return setErr(res.error ?? 'failed');
-      store.set('swarm:owner:' + res.roomId, res.ownerToken);
-      store.set('swarm:lastOwnerRoom', res.roomId);
-      location.hash = '#/owner/' + res.roomId;
-    });
-  };
-  return (
-    <main className="page narrow">
-      <h1>SwarmOS</h1>
-      <p className="muted">Your agent. A thousand computers. Recruit opted-in browsers, compute a Mandelbrot render across them, verify every tile.</p>
-      <button className="primary" onClick={create}>Create swarm</button>
-      {resume && store.get('swarm:owner:' + resume) && (
-        <p><a href={'#/owner/' + resume}>Resume swarm {resume}</a></p>
-      )}
-      {err && <p className="err">{err}</p>}
-    </main>
-  );
 }

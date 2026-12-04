@@ -1,0 +1,165 @@
+import { useEffect, useRef, useState } from 'react';
+import { EV, LIMITS, MandelbrotSpecSchema } from '@swarmos/shared';
+import type { PaymentEvent, RoomState, TaskAssigned, WorkerPublic } from '@swarmos/shared';
+import { colorize } from '@swarmos/compute';
+import { getSocket, store } from '../../socket';
+import { WorkerPool, runBenchmark } from '../../worker/pool';
+import { upsertPayment } from '../../lib/useOwnerRoom';
+import { loadOrCreateWallet } from '../../wallet';
+import { useWakeLock } from '../../lib/useWakeLock';
+import { ArrivalCard } from './ArrivalCard';
+import type { Preview, Running } from './ArrivalCard';
+import { ConsentCard } from './ConsentCard';
+import { Earnings } from './Earnings';
+import { IdentityCard } from './IdentityCard';
+
+const MAX_THUMBS = 8;
+
+export function WorkerView({ roomId }: { roomId: string }) {
+  const [status, setStatus] = useState<'connecting' | 'joined' | 'benchmarking' | 'reconnecting' | string>('connecting');
+  const [bench, setBench] = useState<number | null>(null);
+  const [sharing, setSharing] = useState(false);
+  const [conc, setConc] = useState(Math.max(1, Math.min(2, (navigator.hardwareConcurrency || 2) - 1)));
+  const [label, setLabel] = useState('');
+  const [wake, setWake] = useState(true);
+  const [jobs, setJobs] = useState<Record<string, Running>>({});
+  const [recent, setRecent] = useState<Preview[]>([]);
+  const [done, setDone] = useState(0);
+  const [rejected, setRejected] = useState(0);
+  const [me, setMe] = useState<WorkerPublic | null>(null);
+  const [payments, setPayments] = useState<PaymentEvent[]>([]);
+  const [orchestrator, setOrchestrator] = useState('');
+  const pool = useRef(new WorkerPool());
+  const sharingRef = useRef(false);
+  const benchRef = useRef<number | null>(null);
+  const labelRef = useRef('');
+  const myId = useRef('');
+  const wallet = useRef<ReturnType<typeof loadOrCreateWallet> | null>(null);
+  if (!wallet.current) wallet.current = loadOrCreateWallet();
+  const wl = useWakeLock(sharing && wake);
+
+  const caps = (b: number, c: number) => ({
+    cores: Math.max(1, Math.min(64, navigator.hardwareConcurrency || 1)),
+    userAgentClass: (/Mobi|Android|iPhone/i.test(navigator.userAgent) ? 'mobile' : 'desktop') as 'mobile' | 'desktop',
+    benchItersPerMs: b, maxConcurrent: c,
+  });
+  const register = (b: number, c: number, l: string) => getSocket().emit(EV.workerRegister, { label: l, capabilities: caps(b, c), payoutAddress: wallet.current!.address });
+
+  useEffect(() => {
+    const s = getSocket();
+    const p = pool.current;
+    const join = () => {
+      s.emit(EV.roomJoin, { roomId, role: 'worker', sessionToken: store.get('swarm:session:' + roomId) ?? undefined },
+        (r: { ok: boolean; workerId?: string; sessionToken?: string; state?: RoomState; error?: string }) => {
+          if (!r.ok) return setStatus('error: ' + r.error);
+          if (r.sessionToken) store.set('swarm:session:' + roomId, r.sessionToken);
+          myId.current = r.workerId ?? '';
+          if (r.state) {
+            setOrchestrator(r.state.orchestrator);
+            setPayments((r.state.payments ?? []).filter((x) => x.workerId === myId.current));
+            const mine = r.state.workers.find((w) => w.workerId === myId.current); if (mine) setMe(mine);
+          }
+          setStatus(benchRef.current != null ? 'joined' : 'joined');
+          // after reconnect the server resets sharing; keep UI honest
+          if (sharingRef.current) { sharingRef.current = false; setSharing(false); p.terminateAll(); setJobs({}); }
+          if (benchRef.current != null) register(benchRef.current, p.max, labelRef.current || 'browser');
+        });
+    };
+    const onDisc = () => setStatus('reconnecting');
+    const onWorker = (w: WorkerPublic) => { if (w.workerId === myId.current) setMe(w); };
+    const onPay = (x: PaymentEvent) => { if (x.workerId === myId.current) setPayments((ps) => upsertPayment(ps, x)); };
+    const patch = (id: string, f: (j: Running) => Running) => setJobs((r) => (r[id] ? { ...r, [id]: f(r[id]) } : r));
+    const onAssigned = async (t: TaskAssigned) => {
+      if (!sharingRef.current) return;
+      const spec = MandelbrotSpecSchema.safeParse(t.spec);
+      if (!spec.success || t.rect.w > LIMITS.maxTile || t.rect.h > LIMITS.maxTile) return;
+      s.emit(EV.taskAccepted, { assignmentId: t.assignmentId });
+      setOrchestrator(t.ownerAgent);
+      setJobs((r) => ({ ...r, [t.assignmentId]: { taskId: t.taskId, owner: t.ownerAgent, fraction: 0 } }));
+      let lastSent = 0;
+      try {
+        const res = await p.run({ spec: spec.data, rect: t.rect }, (f) => {
+          patch(t.assignmentId, (j) => ({ ...j, fraction: f }));
+          if (Date.now() - lastSent > 500) { lastSent = Date.now(); s.emit(EV.taskProgress, { assignmentId: t.assignmentId, fraction: f }); }
+        });
+        s.emit(EV.taskCompleted, { assignmentId: t.assignmentId, computeMs: res.computeMs }, res.buffer);
+        setDone((n) => n + 1);
+        const counts = new Uint16Array(res.buffer);
+        const px = counts.length === t.rect.w * t.rect.h ? colorize(counts, spec.data.maxIter, spec.data.palette) : undefined;
+        if (px) setRecent((r) => [{ w: t.rect.w, h: t.rect.h, px }, ...r].slice(0, MAX_THUMBS));
+      } catch { /* terminated or failed: server reassigns on timeout/stop */ }
+      setJobs((r) => { const { [t.assignmentId]: _x, ...rest } = r; return rest; });
+    };
+    const onRejected = () => setRejected((n) => n + 1);
+    s.on('connect', join); s.on('disconnect', onDisc);
+    s.on(EV.taskAssigned, onAssigned); s.on(EV.taskRejected, onRejected);
+    s.on(EV.workerJoined, onWorker); s.on(EV.workerUpdated, onWorker);
+    s.on(EV.paymentPending, onPay); s.on(EV.paymentConfirmed, onPay); s.on(EV.paymentFailed, onPay);
+    const hb = setInterval(() => s.emit(EV.workerHeartbeat), 10_000);
+    if (s.connected) join();
+    return () => {
+      clearInterval(hb); s.off('connect', join); s.off('disconnect', onDisc);
+      s.off(EV.taskAssigned, onAssigned); s.off(EV.taskRejected, onRejected);
+      s.off(EV.workerJoined, onWorker); s.off(EV.workerUpdated, onWorker);
+      s.off(EV.paymentPending, onPay); s.off(EV.paymentConfirmed, onPay); s.off(EV.paymentFailed, onPay);
+      p.terminateAll();
+    };
+  }, [roomId]);
+
+  const runBench = async () => {
+    setStatus('benchmarking');
+    labelRef.current = label || 'browser-' + Math.random().toString(36).slice(2, 6);
+    const b = await runBenchmark(500);
+    benchRef.current = b; setBench(b); setStatus('joined');
+    pool.current.max = conc; register(b, conc, labelRef.current);
+  };
+  const toggle = (on: boolean) => {
+    if (on && benchRef.current == null) return;
+    sharingRef.current = on; setSharing(on);
+    if (!on) { pool.current.terminateAll(); setJobs({}); }
+    else pool.current.max = conc;
+    getSocket().emit(EV.workerAvailability, { sharing: on });
+  };
+  const changeConc = (c: number) => {
+    setConc(c); pool.current.max = c;
+    if (benchRef.current != null) register(benchRef.current, c, labelRef.current);
+  };
+
+  const err = status.startsWith('error');
+  return (
+    <div className="shell worker">
+      <header className="topbar">
+        <span className="brand"><span className="mark" aria-hidden />SwarmOS</span>
+        <span className="spacer" />
+        <span className="room mono">room {roomId}</span>
+        <span className={'conn ' + (err || status === 'reconnecting' ? 'error' : status === 'connecting' ? 'connecting' : 'connected')} role="status"><i aria-hidden />{status === 'joined' || status === 'benchmarking' ? (sharing ? 'sharing' : 'joined') : status}</span>
+      </header>
+
+      <main className="wmain">
+        <div className="intro">
+          <h1>Lend your device to an AI agent</h1>
+          <p>{orchestrator ? <>Agent <span className="mono ens">{orchestrator}</span> pays test tokens for verified compute.</> : 'An agent pays test tokens for verified compute.'} Nothing starts until you press the button.</p>
+        </div>
+
+        {err && <div className="banner bad" role="alert">Cannot join this swarm: {status.slice(7)}</div>}
+        {status === 'reconnecting' && <div className="banner bad" role="status"><span className="dot" />Connection lost. Reconnecting; sharing is paused until you opt in again.</div>}
+
+        <ArrivalCard jobs={jobs} recent={recent} rendered={done} owner={orchestrator} max={conc} />
+
+        {sharing ? [<IdentityCard key="id" me={me} wallet={wallet.current.address} />, <Earnings key="earn" me={me} rendered={done} rejected={rejected} payments={payments} />, <ConsentCard key="consent" ready={status === 'joined'} benching={status === 'benchmarking'} bench={bench} sharing={sharing} conc={conc} label={label}
+          wake={wake} wakeSupported={wl.supported} wakeHeld={wl.held}
+          onBench={runBench} onToggle={toggle} onConc={changeConc} onLabel={setLabel} onWake={setWake} />] : [<ConsentCard key="consent" ready={status === 'joined'} benching={status === 'benchmarking'} bench={bench} sharing={sharing} conc={conc} label={label}
+          wake={wake} wakeSupported={wl.supported} wakeHeld={wl.held}
+          onBench={runBench} onToggle={toggle} onConc={changeConc} onLabel={setLabel} onWake={setWake} />, <IdentityCard key="id" me={me} wallet={wallet.current.address} />, <Earnings key="earn" me={me} rendered={done} rejected={rejected} payments={payments} />]}
+        {sharing && Object.keys(jobs).length === 0 && <p className="note center" aria-live="polite">Waiting for the agent to send work…</p>}
+      </main>
+
+      {sharing && (
+        <div className="stopbar">
+          <span className="stopbar-txt"><i aria-hidden />Sharing {conc} tile{conc > 1 ? 's' : ''} at a time</span>
+          <button type="button" className="btn stop" onClick={() => toggle(false)}>Stop sharing</button>
+        </div>
+      )}
+    </div>
+  );
+}
