@@ -1,0 +1,20 @@
+{
+  "name": "@swarmos/ens",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run --passWithNoTests",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@ensdomains/ensjs": "^5.4.0",
+    "@ensdomains/ensjs-abi": "^5.0.6",
+    "@swarmos/shared": "*",
+    "dotenv": "^18.0.10",
+    "viem": "^2.58.10"
+  }
+}

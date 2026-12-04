@@ -1,0 +1,250 @@
+/**
+ * SwarmOS wire protocol — single source of truth for client/server messages.
+ * Owned by the principal architect. Change only with a DECISIONS.md entry.
+ */
+import { z } from 'zod';
+
+export const WORKLOAD_MANDELBROT_V1 = 'mandelbrot-v1' as const;
+export const SUPPORTED_WORKLOADS = [WORKLOAD_MANDELBROT_V1] as const;
+export type WorkloadId = (typeof SUPPORTED_WORKLOADS)[number];
+
+/** Hard safety limits enforced by server AND worker. The LLM cannot change these. */
+export const LIMITS = {
+  maxWidth: 4096,
+  maxHeight: 4096,
+  maxPixels: 4096 * 4096,
+  maxIter: 20000,
+  minTile: 32,
+  maxTile: 512,
+  maxTilesPerJob: 4096,
+  maxConcurrentTilesPerWorker: 4,
+  assignmentTimeoutMs: 30_000,
+  maxBudgetUnits: 1000, // whole test tokens per job
+  maxPromptChars: 500,
+} as const;
+
+export const PALETTES = ['ember', 'ice', 'aurora', 'mono'] as const;
+export type Palette = (typeof PALETTES)[number];
+
+/** Immutable render specification. Iteration counts are computed in IEEE-754 float64 → deterministic across devices. */
+export const MandelbrotSpecSchema = z.object({
+  workload: z.literal(WORKLOAD_MANDELBROT_V1),
+  width: z.number().int().min(64).max(LIMITS.maxWidth),
+  height: z.number().int().min(64).max(LIMITS.maxHeight),
+  centerRe: z.number().finite().min(-3).max(3),
+  centerIm: z.number().finite().min(-3).max(3),
+  /** Width of the view in complex-plane units. */
+  span: z.number().finite().positive().min(1e-13).max(8),
+  maxIter: z.number().int().min(16).max(LIMITS.maxIter),
+  palette: z.enum(PALETTES),
+  tileSize: z.number().int().min(LIMITS.minTile).max(LIMITS.maxTile),
+});
+export type MandelbrotSpec = z.infer<typeof MandelbrotSpecSchema>;
+
+/** Rectangular pixel region of the job image. */
+export interface TileRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export type TaskState = 'pending' | 'assigned' | 'accepted' | 'rejected';
+export type JobState = 'planning' | 'running' | 'settling' | 'completed' | 'failed' | 'cancelled';
+export type PaymentState = 'pending' | 'confirmed' | 'failed';
+
+/** Identity of a worker as resolved from ENS (authoritative) — never from client claims. */
+export interface ResolvedIdentity {
+  ensName: string;
+  /** Payout address resolved from ENS (Tachi EVM address). */
+  payoutAddress: string | null;
+  workloads: string[];
+  /** Price per megapixel-kiloiteration in test token base units, from ENS. */
+  price: string | null;
+  endpoint: string | null;
+  resolvedAt: number;
+  network: string; // e.g. 'sepolia'
+  /** Why the worker is or isn't eligible. */
+  eligible: boolean;
+  reason?: string;
+  records: Record<string, string>;
+}
+
+export interface DeviceCapabilities {
+  cores: number; // navigator.hardwareConcurrency (clamped)
+  userAgentClass: 'mobile' | 'desktop' | 'unknown';
+  /** Measured benchmark: Mandelbrot iterations per millisecond in a Web Worker. */
+  benchItersPerMs: number;
+  maxConcurrent: number; // user-permitted concurrency (1..LIMITS.maxConcurrentTilesPerWorker)
+}
+
+export interface WorkerPublic {
+  workerId: string;
+  label: string;
+  sharing: boolean;
+  capabilities: DeviceCapabilities;
+  identity: ResolvedIdentity | null;
+  identityStatus: 'none' | 'resolving' | 'resolved' | 'failed' | 'issuing';
+  activeTasks: number;
+  tilesCompleted: number;
+  earned: string; // base units
+}
+
+export interface PlannedAllocation {
+  workerId: string;
+  ensName: string;
+  weight: number; // relative share of tiles
+  rationale: string;
+}
+
+export interface JobPlan {
+  spec: MandelbrotSpec;
+  budget: string; // base units
+  allocations: PlannedAllocation[];
+  strategy: 'greedy-fastest' | 'cheapest-first' | 'balanced';
+  summary: string;
+  planner: 'llm' | 'deterministic';
+  model?: string;
+}
+
+export interface JobPublic {
+  jobId: string;
+  state: JobState;
+  prompt: string;
+  plan: JobPlan | null;
+  totalTiles: number;
+  acceptedTiles: number;
+  spent: string;
+  createdAt: number;
+  startedAt?: number;
+  finishedAt?: number;
+  metrics?: JobMetrics;
+}
+
+export interface JobMetrics {
+  wallMs: number;
+  computeMsTotal: number;
+  perWorker: Record<string, { tiles: number; computeMs: number }>;
+}
+
+/* ───────────── Client → Server payloads (validated with zod) ───────────── */
+
+export const RoomJoinSchema = z.object({
+  roomId: z.string().regex(/^[a-z0-9-]{4,40}$/),
+  role: z.enum(['owner', 'worker']),
+  /** Owner secret issued at room creation; required for role=owner. */
+  ownerToken: z.string().max(128).optional(),
+  /** Reconnect token previously issued by the server. */
+  sessionToken: z.string().max(128).optional(),
+});
+
+export const WorkerRegisterSchema = z.object({
+  label: z.string().min(1).max(32),
+  capabilities: z.object({
+    cores: z.number().int().min(1).max(64),
+    userAgentClass: z.enum(['mobile', 'desktop', 'unknown']),
+    benchItersPerMs: z.number().min(0).max(1e7),
+    maxConcurrent: z.number().int().min(1).max(LIMITS.maxConcurrentTilesPerWorker),
+  }),
+  /** Optional ENS name the worker claims; server verifies by resolution. */
+  ensName: z.string().max(255).optional(),
+});
+
+export const WorkerAvailabilitySchema = z.object({ sharing: z.boolean() });
+
+export const JobCreateSchema = z.object({
+  prompt: z.string().min(1).max(LIMITS.maxPromptChars),
+  budget: z.number().positive().max(LIMITS.maxBudgetUnits),
+});
+
+export const TaskProgressSchema = z.object({
+  assignmentId: z.string().max(64),
+  fraction: z.number().min(0).max(1),
+});
+
+/** Iteration counts are sent as a raw Uint16 buffer (little-endian), length w*h. */
+export const TaskCompletedSchema = z.object({
+  assignmentId: z.string().max(64),
+  computeMs: z.number().min(0).max(600_000),
+});
+
+/* ───────────── Server → Client payloads ───────────── */
+
+export interface TaskAssigned {
+  jobId: string;
+  taskId: string;
+  assignmentId: string; // single-use token, binds this tile to this worker
+  spec: MandelbrotSpec;
+  rect: TileRect;
+  deadline: number; // epoch ms
+  ownerAgent: string; // orchestrator ENS name, for the "agent arrives" animation
+}
+
+export interface TileResult {
+  jobId: string;
+  taskId: string;
+  workerId: string;
+  rect: TileRect;
+  iterations: ArrayBuffer; // Uint16 counts
+}
+
+export interface PaymentEvent {
+  paymentId: string;
+  jobId: string;
+  workerId: string;
+  ensName: string;
+  recipient: string;
+  amount: string;
+  state: PaymentState;
+  txHash?: string;
+  explorerUrl?: string;
+  error?: string;
+  network: 'tachi-signet';
+}
+
+/** Event names (C→S and S→C). */
+export const EV = {
+  // client → server
+  roomCreate: 'room:create',
+  roomJoin: 'room:join',
+  workerRegister: 'worker:register',
+  workerAvailability: 'worker:availability',
+  workerHeartbeat: 'worker:heartbeat',
+  jobCreate: 'job:create',
+  jobCancel: 'job:cancel',
+  taskAccepted: 'task:accepted',
+  taskProgress: 'task:progress',
+  taskCompleted: 'task:completed',
+  // server → client
+  roomState: 'room:state',
+  workerJoined: 'worker:joined',
+  workerUpdated: 'worker:updated',
+  workerLeft: 'worker:disconnect',
+  jobPlanned: 'job:planned',
+  jobUpdated: 'job:updated',
+  taskAssigned: 'task:assigned',
+  taskRejected: 'task:rejected',
+  taskReassigned: 'task:reassigned',
+  tileAccepted: 'tile:accepted',
+  jobCompleted: 'job:completed',
+  agentLog: 'agent:log',
+  paymentPending: 'payment:pending',
+  paymentConfirmed: 'payment:confirmed',
+  paymentFailed: 'payment:failed',
+  error: 'error',
+} as const;
+
+export interface AgentLogLine {
+  t: number;
+  kind: 'think' | 'discover' | 'identity' | 'plan' | 'assign' | 'verify' | 'pay' | 'warn' | 'done';
+  text: string;
+}
+
+export interface RoomState {
+  roomId: string;
+  orchestrator: string; // ENS name of the orchestrator agent
+  workers: WorkerPublic[];
+  job: JobPublic | null;
+  payments: PaymentEvent[];
+  log: AgentLogLine[];
+}

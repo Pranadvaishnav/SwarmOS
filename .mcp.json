@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "tachi": {
+      "type": "http",
+      "url": "https://mcp-signet.tachibtc.com/"
+    }
+  }
+}

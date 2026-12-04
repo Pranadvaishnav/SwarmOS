@@ -1,0 +1,103 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import type { AgentLogLine, DeviceCapabilities, JobPublic, PaymentEvent, RoomState, WorkerPublic, TileRect } from '@swarmos/shared';
+import type { Scheduler } from './scheduler';
+
+export interface StoredTile { taskId: string; rect: TileRect; workerId: string; iterations: ArrayBuffer }
+export interface JobRun {
+  pub: JobPublic;
+  sched: Scheduler | null;
+  tiles: Map<string, StoredTile>;
+  perWorker: Record<string, { tiles: number; computeMs: number }>;
+  /** Job budget in token base units (deterministic ceiling, mirrored on-chain). */
+  budget: bigint;
+  spent: bigint;
+  /** Payout snapshot per worker, taken from ENS at first accepted tile; never redirected later. */
+  payees: Map<string, { workerId: string; ensName: string; recipient: `0x${string}`; pricePerGI: bigint; amount: bigint }>;
+}
+export interface WorkerRec { pub: WorkerPublic; socketId: string | null; sessionToken: string; lastSeen: number }
+export interface Room {
+  id: string; ownerToken: string; createdAt: number;
+  workers: Map<string, WorkerRec>;
+  /** sessionToken -> last known public stats (restored on reconnect) */
+  sessions: Map<string, WorkerPublic>;
+  job: JobRun | null;
+  log: AgentLogLine[];
+  payments: PaymentEvent[];
+}
+
+const MAX_ROOMS = 200;
+const MAX_WORKERS_PER_ROOM = 200;
+const MAX_LOG = 300;
+const ORCHESTRATOR = process.env.ORCHESTRATOR_NAME ?? 'swarmos-orchestrator';
+
+export const defaultCaps = (): DeviceCapabilities => ({ cores: 1, userAgentClass: 'unknown', benchItersPerMs: 0, maxConcurrent: 1 });
+const token = (n: number) => randomBytes(n).toString('hex');
+
+export class RoomManager {
+  private rooms = new Map<string, Room>();
+
+  create(): Room | null {
+    if (this.rooms.size >= MAX_ROOMS) return null;
+    const id = randomBytes(5).toString('hex'); // 10 chars [0-9a-f]
+    const room: Room = { id, ownerToken: token(24), createdAt: Date.now(), workers: new Map(), sessions: new Map(), job: null, log: [], payments: [] };
+    this.rooms.set(id, room);
+    return room;
+  }
+  get(id: string) { return this.rooms.get(id); }
+  all() { return this.rooms.values(); }
+
+  verifyOwner(room: Room, ownerToken: string | undefined): boolean {
+    if (!ownerToken) return false;
+    const a = Buffer.from(ownerToken), b = Buffer.from(room.ownerToken);
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  /** Add (or restore via sessionToken) a worker bound to a socket. Returns null if room is full. */
+  addWorker(room: Room, socketId: string, sessionToken?: string): WorkerRec | null {
+    const restored = sessionToken ? room.sessions.get(sessionToken) : undefined;
+    if (restored) {
+      const existing = room.workers.get(restored.workerId);
+      if (existing) existing.socketId = socketId; // same worker re-bound
+      else {
+        const rec = { pub: { ...restored, sharing: false, activeTasks: 0 }, socketId, sessionToken: sessionToken!, lastSeen: Date.now() };
+        room.workers.set(rec.pub.workerId, rec);
+        return rec;
+      }
+      return existing;
+    }
+    if (room.workers.size >= MAX_WORKERS_PER_ROOM) return null;
+    const workerId = 'w-' + token(4);
+    const rec: WorkerRec = {
+      pub: {
+        workerId, label: 'device-' + workerId.slice(2, 6), sharing: false, capabilities: defaultCaps(),
+        identity: null, identityStatus: 'none', activeTasks: 0, tilesCompleted: 0, earned: '0',
+      },
+      socketId, sessionToken: token(24), lastSeen: Date.now(),
+    };
+    room.workers.set(workerId, rec);
+    return rec;
+  }
+
+  /** Remove worker from the room, remembering stats for reconnect. */
+  dropWorker(room: Room, workerId: string) {
+    const rec = room.workers.get(workerId);
+    if (!rec) return;
+    room.sessions.set(rec.sessionToken, { ...rec.pub, sharing: false, activeTasks: 0 });
+    room.workers.delete(workerId);
+  }
+
+  log(room: Room, kind: AgentLogLine['kind'], text: string): AgentLogLine {
+    const line = { t: Date.now(), kind, text };
+    room.log.push(line);
+    if (room.log.length > MAX_LOG) room.log.shift();
+    return line;
+  }
+
+  state(room: Room): RoomState {
+    return {
+      roomId: room.id, orchestrator: ORCHESTRATOR,
+      workers: [...room.workers.values()].map((w) => w.pub),
+      job: room.job?.pub ?? null, payments: room.payments, log: room.log,
+    };
+  }
+}
