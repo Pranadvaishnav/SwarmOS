@@ -1,14 +1,23 @@
-import type { PaymentEvent } from '@swarmos/shared';
+import type { InfraStatus, PaymentEvent } from '@swarmos/shared';
 import { fmtToken } from '../../lib/format';
 import { PaymentList } from '../swarm/PaymentList';
 
-export function PaymentsPanel({ payments }: { payments: PaymentEvent[] }) {
-  const paid = payments.filter((p) => p.state === 'confirmed').reduce((a, p) => { try { return a + BigInt(p.amount); } catch { return a; } }, 0n);
+export function PaymentsPanel({ payments, infra }: { payments: PaymentEvent[]; infra: InfraStatus | null }) {
+  const confirmed = payments.filter((p) => p.state === 'confirmed');
+  const pending = payments.filter((p) => p.state === 'pending').length;
+  const paid = confirmed.reduce((a, p) => { try { return a + BigInt(p.amount); } catch { return a; } }, 0n);
+  const off = infra && !infra.settlement.enabled;
   return (
     <section className="panel" aria-labelledby="h-pay">
       <h2 id="h-pay">Payouts <small className="mono">Tachi signet</small></h2>
-      {payments.length > 0 && <p className="note"><b className="amber mono">{fmtToken(paid)} tSWARM</b> confirmed on-chain across {payments.filter((p) => p.state === 'confirmed').length} payout(s)</p>}
-      <PaymentList payments={payments} />
+      {off && <p className="note warn">Payments unavailable{infra.settlement.reason ? `: ${infra.settlement.reason}` : ''}. Verified work will not be paid.</p>}
+      {payments.length > 0 && (
+        <p className="note">
+          <b className="amber mono">{fmtToken(paid)} tSWARM</b> confirmed on-chain across {confirmed.length} payout(s)
+          {pending > 0 ? <>, <span className="accent">{pending} pending receipt</span></> : null}
+        </p>
+      )}
+      <PaymentList payments={payments} empty={off ? 'No payouts: settlement is off' : 'Payouts appear here once the job is verified'} />
     </section>
   );
 }

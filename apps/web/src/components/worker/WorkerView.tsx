@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { EV, LIMITS, MandelbrotSpecSchema } from '@swarmos/shared';
-import type { PaymentEvent, RoomState, TaskAssigned, WorkerPublic } from '@swarmos/shared';
+import type { JobPlan, JobPublic, PaymentEvent, RoomState, TaskAssigned, WorkerPublic } from '@swarmos/shared';
 import { colorize } from '@swarmos/compute';
 import { getSocket, store } from '../../socket';
 import { WorkerPool, runBenchmark } from '../../worker/pool';
@@ -12,6 +12,7 @@ import type { Preview, Running } from './ArrivalCard';
 import { ConsentCard } from './ConsentCard';
 import { Earnings } from './Earnings';
 import { IdentityCard } from './IdentityCard';
+import { MeStrip } from './MeStrip';
 
 const MAX_THUMBS = 8;
 
@@ -29,6 +30,7 @@ export function WorkerView({ roomId }: { roomId: string }) {
   const [me, setMe] = useState<WorkerPublic | null>(null);
   const [payments, setPayments] = useState<PaymentEvent[]>([]);
   const [orchestrator, setOrchestrator] = useState('');
+  const [job, setJob] = useState<{ state: JobPublic['state']; plan: JobPlan | null } | null>(null);
   const pool = useRef(new WorkerPool());
   const sharingRef = useRef(false);
   const benchRef = useRef<number | null>(null);
@@ -57,6 +59,7 @@ export function WorkerView({ roomId }: { roomId: string }) {
           if (r.state) {
             setOrchestrator(r.state.orchestrator);
             setPayments((r.state.payments ?? []).filter((x) => x.workerId === myId.current));
+            setJob(r.state.job ? { state: r.state.job.state, plan: r.state.job.plan } : null);
             const mine = r.state.workers.find((w) => w.workerId === myId.current); if (mine) setMe(mine);
           }
           setStatus(benchRef.current != null ? 'joined' : 'joined');
@@ -90,16 +93,18 @@ export function WorkerView({ roomId }: { roomId: string }) {
       } catch { /* terminated or failed: server reassigns on timeout/stop */ }
       setJobs((r) => { const { [t.assignmentId]: _x, ...rest } = r; return rest; });
     };
+    const onJobUpd = (j: JobPublic) => setJob({ state: j.state, plan: j.plan });
+    const onPlanned = (plan: JobPlan) => setJob((j) => ({ state: j?.state ?? 'running', plan }));
     const onRejected = () => setRejected((n) => n + 1);
     s.on('connect', join); s.on('disconnect', onDisc);
-    s.on(EV.taskAssigned, onAssigned); s.on(EV.taskRejected, onRejected);
+    s.on(EV.jobUpdated, onJobUpd); s.on(EV.jobPlanned, onPlanned); s.on(EV.taskAssigned, onAssigned); s.on(EV.taskRejected, onRejected);
     s.on(EV.workerJoined, onWorker); s.on(EV.workerUpdated, onWorker);
     s.on(EV.paymentPending, onPay); s.on(EV.paymentConfirmed, onPay); s.on(EV.paymentFailed, onPay);
     const hb = setInterval(() => s.emit(EV.workerHeartbeat), 10_000);
     if (s.connected) join();
     return () => {
       clearInterval(hb); s.off('connect', join); s.off('disconnect', onDisc);
-      s.off(EV.taskAssigned, onAssigned); s.off(EV.taskRejected, onRejected);
+      s.off(EV.jobUpdated, onJobUpd); s.off(EV.jobPlanned, onPlanned); s.off(EV.taskAssigned, onAssigned); s.off(EV.taskRejected, onRejected);
       s.off(EV.workerJoined, onWorker); s.off(EV.workerUpdated, onWorker);
       s.off(EV.paymentPending, onPay); s.off(EV.paymentConfirmed, onPay); s.off(EV.paymentFailed, onPay);
       p.terminateAll();
@@ -112,7 +117,9 @@ export function WorkerView({ roomId }: { roomId: string }) {
     const b = await runBenchmark(500);
     benchRef.current = b; setBench(b); setStatus('joined');
     pool.current.max = conc; register(b, conc, labelRef.current);
+    toggle(true);
   };
+  const start = () => { if (benchRef.current != null) toggle(true); else void runBench(); };
   const toggle = (on: boolean) => {
     if (on && benchRef.current == null) return;
     sharingRef.current = on; setSharing(on);
@@ -125,6 +132,14 @@ export function WorkerView({ roomId }: { roomId: string }) {
     if (benchRef.current != null) register(benchRef.current, c, labelRef.current);
   };
 
+  const active = job?.state === 'running' || job?.state === 'planning';
+  const mine = job?.plan?.allocations.find((a) => a.workerId === myId.current && a.weight > 0);
+  /** Only states the server told us about: a plan exists and either includes this device or does not. */
+  const recruitLine = () => {
+    if (!active) return 'Waiting for the agent to send work. Nothing runs until it does.';
+    if (!job?.plan) return 'The agent is planning this job…';
+    return mine ? `The agent recruited you for ${Math.round(mine.weight * 100)}% of the tiles.` : 'This round the agent chose other devices (or you are not eligible yet). You will be used if the plan changes.';
+  };
   const err = status.startsWith('error');
   return (
     <div className="shell worker">
@@ -138,20 +153,29 @@ export function WorkerView({ roomId }: { roomId: string }) {
       <main className="wmain">
         <div className="intro">
           <h1>Lend your device to an AI agent</h1>
-          <p>{orchestrator ? <>Agent <span className="mono ens">{orchestrator}</span> pays test tokens for verified compute.</> : 'An agent pays test tokens for verified compute.'} Nothing starts until you press the button.</p>
+          <p>{orchestrator ? <>Agent <span className="mono ens">{orchestrator}</span> pays test tokens for verified compute.</> : 'An agent pays test tokens for verified compute.'} Nothing starts until you press Start sharing.</p>
         </div>
 
         {err && <div className="banner bad" role="alert">Cannot join this swarm: {status.slice(7)}</div>}
         {status === 'reconnecting' && <div className="banner bad" role="status"><span className="dot" />Connection lost. Reconnecting; sharing is paused until you opt in again.</div>}
 
+        <MeStrip me={me} sharing={sharing} />
+
         <ArrivalCard jobs={jobs} recent={recent} rendered={done} owner={orchestrator} max={conc} />
 
-        {sharing ? [<IdentityCard key="id" me={me} wallet={wallet.current.address} />, <Earnings key="earn" me={me} rendered={done} rejected={rejected} payments={payments} />, <ConsentCard key="consent" ready={status === 'joined'} benching={status === 'benchmarking'} bench={bench} sharing={sharing} conc={conc} label={label}
+        {!sharing && <ConsentCard ready={status === 'joined'} benching={status === 'benchmarking'} bench={bench} sharing={sharing} conc={conc} label={label}
           wake={wake} wakeSupported={wl.supported} wakeHeld={wl.held}
-          onBench={runBench} onToggle={toggle} onConc={changeConc} onLabel={setLabel} onWake={setWake} />] : [<ConsentCard key="consent" ready={status === 'joined'} benching={status === 'benchmarking'} bench={bench} sharing={sharing} conc={conc} label={label}
-          wake={wake} wakeSupported={wl.supported} wakeHeld={wl.held}
-          onBench={runBench} onToggle={toggle} onConc={changeConc} onLabel={setLabel} onWake={setWake} />, <IdentityCard key="id" me={me} wallet={wallet.current.address} />, <Earnings key="earn" me={me} rendered={done} rejected={rejected} payments={payments} />]}
-        {sharing && Object.keys(jobs).length === 0 && <p className="note center" aria-live="polite">Waiting for the agent to send work…</p>}
+          onStart={start} onConc={changeConc} onLabel={setLabel} onWake={setWake} />}
+        {sharing && Object.keys(jobs).length === 0 && <p className="recruitline" aria-live="polite">{recruitLine()}</p>}
+        <details className="more panel-more">
+          <summary>Identity, payouts &amp; wallet</summary>
+          <div className="more-body">
+            <IdentityCard me={me} wallet={wallet.current.address} />
+            <Earnings me={me} rendered={done} rejected={rejected} payments={payments} />
+            {sharing && <ConsentCard ready benching={false} bench={bench} sharing conc={conc} label={label} wake={wake} wakeSupported={wl.supported} wakeHeld={wl.held}
+              onStart={start} onConc={changeConc} onLabel={setLabel} onWake={setWake} />}
+          </div>
+        </details>
       </main>
 
       {sharing && (

@@ -38,3 +38,10 @@ export function identityBadge(w: Pick<WorkerPublic, 'identityStatus' | 'identity
     default: return { kind: 'none', label: 'no identity' };
   }
 }
+
+/** User-facing planner name. Gemini models are labelled as such; anything else non-deterministic is a generic LLM. */
+export function plannerLabel(p: { kind: 'llm' | 'deterministic'; model: string | null }): string {
+  if (p.kind !== 'llm') return 'Deterministic fallback';
+  const m = p.model ?? '';
+  return m.startsWith('gemini') ? `Gemini (${m})` : m ? `LLM (${m})` : 'LLM';
+}

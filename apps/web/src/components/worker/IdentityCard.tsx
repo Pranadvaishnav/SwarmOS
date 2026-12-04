@@ -13,7 +13,7 @@ function Wallet({ address }: { address: string }) {
     <div className="wallet">
       <span className="eyebrow">Your payout wallet</span>
       <span className="mono" title={address}>{shortHex(address, 8, 6)}</span>
-      <p className="note">Key stays in this browser, test asset only.</p>
+      <p className="testnote">Test assets only. This wallet is generated in your browser and the key never leaves it (browser storage is not secure; never put real funds here).</p>
       {key == null && !ask && <button type="button" className="linkbtn" onClick={() => setAsk(true)}>Export key</button>}
       {ask && key == null && (
         <div className="warnbox" role="alert">

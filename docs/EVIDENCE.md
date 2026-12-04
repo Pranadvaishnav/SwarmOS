@@ -44,3 +44,15 @@ _none yet_
 - Architect re-check: `/healthz` 200; `/api/infra` 200 (planner llm gemini-3.1-flash-lite; ENS + settlement disabled with honest reasons); `/join/abc123` 200 text/html (SPA fallback); `/api/nope` 404 (not SPA); Socket.IO handshake offers `websocket` upgrade.
 - Deploy agent: Socket.IO connected with websocket-only transport; `tests/e2e/loop.mjs --url=<public>` node mode 64/64 tiles, 13.2 s, image identical to local render; `--browser --browsers=2 --size=512` 16/16 tiles (12 + 4) by two real headless browsers, identical image. No secret values found in logs (exact-match check).
 - Persistence: Railway volume `swarmos-volume` mounted at `/data`, `DATA_DIR=/data` (settlement journal). Journal write not yet exercised (settlement disabled until Tachi contracts deploy).
+
+## Milestone D — full live paid flow — LIVE VERIFIED 2026-12-05
+Command: `node --import tsx tests/e2e/loop.mjs --browser --browsers=2 --size=512 --require-payments` (local server, root .env; ENS + settlement + Gemini all enabled). Two fresh headless Edge profiles (DevTools port auto-assigned per profile, so the launched browsers are the ones driven), each generating its own Tachi test key in-browser.
+- ENS (Sepolia): server issued `browser-rri4-bcec.swarmos.eth` → payout `0xe1AF61eaA5dbe2dB8D83F7B0d1bF049de8ec3600` and `browser-vtu9-7528.swarmos.eth` → payout `0x8dB5a7A64C9F973ba23d0cfBAe45C302103458CD` (each the browser's own address); both resolved eligible (mandelbrot-v1, price 0.2 tSWARM/GI).
+- Planner: Gemini `gemini-3.1-flash-lite`, strategy balanced, recruited both ENS names at 50% with rationale.
+- Compute: 64/64 tiles accepted (31 + 33) by the two browsers, each tile passed the 24-sample spot-check; assembled 512×512 image byte-identical to a local full render.
+- Tachi (Signet): 5 tSWARM escrowed (openJob), two payouts confirmed with verified receipts, job finalized with refund.
+  - payout 0.010813440 tSWARM → browser-vtu9-7528: https://signet.tachibtcscan.com/tx/361c80c9ac373abf137a786f40989338354c378e1e8d0d002069d7bd03c45b83
+  - payout 0.010158080 tSWARM → browser-rri4-bcec: https://signet.tachibtcscan.com/tx/cc1bf4773ddddf5d3f58721ec105a93b2a7a69a09171c679f2169d44154eb78f
+- Independent verification (architect, outside the app): `packages/ens/scripts/resolve.ts <name>` returned the same payout addresses, eligible=true; `packages/tachi/scripts/verify.ts` → both receipts status 1, and fresh recipient balances equal the paid amounts exactly (0.010813 / 0.010158 tSWARM).
+- Earlier run in the same session (reused stale browser profiles from a leftover Edge instance; also fully paid): payouts https://signet.tachibtcscan.com/tx/68c7ef7bff9f433cdedacab28d2471cca0530baccf4df3e82963b4dd92c24ae0 and https://signet.tachibtcscan.com/tx/4365d13a6ca75e68fad01f27e9ed36a557d9d035f809dfd9b23692cfd4f0f6fc (receipts status 1, balances verified).
+- Verification is probabilistic spot-checking by a centralized coordinator, not proof of computation.

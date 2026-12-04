@@ -9,6 +9,7 @@ import { JoinPanel } from './JoinPanel';
 import { AgentLog } from './AgentLog';
 import { PaymentsPanel } from './PaymentsPanel';
 import { InfraChips } from './InfraChips';
+import { PlanPanel } from './PlanPanel';
 import { StatusStrip } from './StatusStrip';
 
 export function OwnerView({ roomId }: { roomId: string }) {
@@ -28,12 +29,14 @@ export function OwnerView({ roomId }: { roomId: string }) {
         <span className={'conn ' + r.conn} role="status"><i aria-hidden />{live ? 'live' : r.conn}</span>
       </header>
 
+      <InfraChips infra={r.infra} />
       <Banners conn={r.conn} error={r.error} job={r.job} workers={r.workers} log={r.log} />
 
       <main className="owner">
         <div className="col-main">
           <StatusStrip job={r.job} workers={r.workers} />
-          <SwarmStage orchestrator={r.orchestrator} workers={r.workers} active={active} ping={r.ping} pulses={r.pulses} onPulseDone={r.dropPulse} />
+          <SwarmStage orchestrator={r.orchestrator} workers={r.workers} active={active} ping={r.ping} pulses={r.pulses} onPulseDone={r.dropPulse} plan={r.job?.plan ?? null} planKey={r.planKey} toasts={r.toasts} arrivals={r.arrivals} />
+          <PlanPanel plan={r.job?.plan ?? null} workers={r.workers} replan={r.replan} />
           <section className="panel flat" aria-labelledby="h-out">
             <h2 id="h-out">Output {spec && <small className="mono">{spec.width}×{spec.height} · {spec.palette} · {spec.maxIter} iter · {spec.tileSize}px tiles</small>}</h2>
             <CanvasStage ref={sink} spec={spec} done={r.job?.state === 'completed'} />
@@ -42,11 +45,10 @@ export function OwnerView({ roomId }: { roomId: string }) {
         <aside className="col-side">
           <Composer active={active} ready={live} planSummary={r.plan ? `${r.plan.summary} (${r.plan.planner} planner)` : undefined} />
           <JoinPanel roomId={roomId} workerCount={r.workers.length} />
-          <PaymentsPanel payments={r.payments} />
+          <PaymentsPanel payments={r.payments} infra={r.infra} />
           <AgentLog lines={r.log} />
         </aside>
       </main>
-      <InfraChips infra={r.infra} />
     </div>
   );
 }

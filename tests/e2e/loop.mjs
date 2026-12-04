@@ -7,7 +7,8 @@
  * Starts the real server (serving apps/web/dist; run `npm run build -w apps/web` first for --browser).
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, existsSync } from 'node:fs';
+import { mkdtempSync, existsSync, rmSync, readFileSync } from 'node:fs';
+import { execSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { io } from 'socket.io-client';
@@ -23,7 +24,16 @@ const W = arg('size', 512), H = arg('size', 512);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const procs = [];
 const fail = (m) => { console.error('FAIL:', m); cleanup(); process.exit(1); };
-function cleanup() { for (const p of procs) try { p.kill(); } catch {} }
+const tmpDirs = [];
+// Kill whole process trees (Edge spawns many children on Windows) and delete temp profiles.
+function cleanup() {
+  for (const p of procs) {
+    try { if (process.platform === 'win32' && p.pid) execSync(`taskkill /PID ${p.pid} /T /F`, { stdio: 'ignore' }); else p.kill('SIGKILL'); } catch {}
+  }
+  procs.length = 0;
+  for (const d of tmpDirs.splice(0)) { for (let i = 0; i < 5; i++) { try { rmSync(d, { recursive: true, force: true }); break; } catch { execSync(process.platform === 'win32' ? 'ping -n 2 127.0.0.1' : 'sleep 1', { stdio: 'ignore' }); } } }
+}
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { cleanup(); process.exit(130); });
 const emitAck = (s, ev, ...a) => new Promise((res) => s.emit(ev, ...a, res));
 
 async function startServer() {
@@ -61,9 +71,17 @@ function findBrowser() {
 async function launchBrowserWorker(roomId, idx = 0) {
   const exe = findBrowser();
   if (!exe) fail('no Chrome/Edge found (set BROWSER_PATH)');
-  const port = 9333 + idx;
   const dir = mkdtempSync(path.join(tmpdir(), 'swarm-e2e-'));
-  procs.push(spawn(exe, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${dir}`, '--no-first-run', '--disable-gpu', 'about:blank'], { stdio: 'ignore' }));
+  tmpDirs.push(dir);
+  // Port 0 = browser picks a free port and writes it to <profile>/DevToolsActivePort. This guarantees we
+  // drive the browser we just launched (fresh profile), never a stale instance squatting on a fixed port.
+  procs.push(spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--disable-gpu', 'about:blank'], { stdio: 'ignore' }));
+  let port;
+  for (let i = 0; i < 100 && !port; i++) {
+    try { port = Number(readFileSync(path.join(dir, 'DevToolsActivePort'), 'utf8').split(/\r?\n/)[0]); } catch {}
+    if (!port) await sleep(100);
+  }
+  if (!port) fail('browser did not report a DevTools port');
   let target;
   for (let i = 0; i < 50 && !target; i++) {
     try { target = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((t) => t.type === 'page'); } catch {}
@@ -78,11 +96,9 @@ async function launchBrowserWorker(roomId, idx = 0) {
   const evalJs = async (expr) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true })).result?.result?.value;
   await send('Page.navigate', { url: `${URL_}/?room=${roomId}` });
   const waitFor = async (expr, label, ms = 30000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await evalJs(expr)) return; await sleep(200); } fail('browser timeout: ' + label); };
-  await waitFor(`[...document.querySelectorAll('button')].some(b=>b.textContent.includes('Benchmark')&&!b.disabled)`, 'benchmark button');
-  await evalJs(`[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Benchmark')).click()`);
-  await waitFor(`document.body.innerText.includes('iterations/ms')`, 'benchmark result');
-  console.log('browser benchmark:', await evalJs(`document.body.innerText.match(/Benchmark: (\\d+)/)?.[1]`), 'iters/ms');
-  await evalJs(`document.querySelector('input[type=checkbox]').click()`);
+  await waitFor(`[...document.querySelectorAll('button')].some(b=>b.textContent.includes('Start sharing')&&!b.disabled)`, 'start sharing button');
+  await evalJs(`[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Start sharing')).click()`);
+  await waitFor(`[...document.querySelectorAll('button')].some(b=>b.textContent.includes('Stop sharing'))`, 'sharing started (benchmark + opt-in)');
   return { evalJs };
 }
 
@@ -102,9 +118,19 @@ async function main() {
   });
   const completed = new Promise((r) => owner.on('job:completed', r));
   const logs = []; owner.on('agent:log', (l) => logs.push(l));
+  let finalState = null; owner.on('job:updated', (j) => { if (j?.state) finalState = j.state; });
 
   const sharing = new Set();
-  owner.on('worker:updated', (w) => { if (w.sharing) sharing.add(w.workerId); else sharing.delete(w.workerId); });
+  const idents = new Map(); const caps = new Map();
+  owner.on('worker:updated', (w) => {
+    if (w.sharing) sharing.add(w.workerId); else sharing.delete(w.workerId);
+    if (w.identity?.eligible) idents.set(w.workerId, w.identity);
+    if (w.capabilities?.benchItersPerMs) caps.set(w.workerId, w.capabilities);
+  });
+  const payments = new Map();
+  for (const ev of ['payment:pending', 'payment:confirmed', 'payment:failed']) owner.on(ev, (p) => payments.set(p.paymentId, p));
+  const infra = await (await fetch(URL_ + '/api/infra')).json();
+  console.log('infra:', JSON.stringify({ ens: infra.ens.enabled && infra.ens.parent, settlement: infra.settlement.enabled && infra.settlement.settlement, planner: infra.planner.model ?? infra.planner.kind }));
   let nw;
   const need = BROWSER ? NB : 1;
   if (BROWSER) await Promise.all(Array.from({ length: NB }, (_, i) => launchBrowserWorker(room.roomId, i)));
@@ -112,6 +138,11 @@ async function main() {
   // wait until the owner sees every worker sharing
   for (let i = 0; i < 150 && sharing.size < need; i++) await sleep(100);
   if (sharing.size < need) fail(`only ${sharing.size}/${need} sharing workers appeared`);
+  if (infra.ens.enabled) { // ENS-gated: wait for live subname issuance + resolution (Sepolia txs, serialized)
+    for (let i = 0; i < 2400 && idents.size < need; i++) await sleep(100);
+    if (idents.size < need) fail(`only ${idents.size}/${need} workers have an eligible ENS identity`);
+    for (const [wid, id] of idents) console.log('ENS identity', wid, id.ensName, 'payout', id.payoutAddress, 'price', id.price, 'bench', Math.round(caps.get(wid)?.benchItersPerMs ?? 0), 'iters/ms', caps.get(wid)?.userAgentClass);
+  }
 
   const r = await emitAck(owner, 'job:create', { prompt: `${W}x${H} quick ember`, budget: 5 });
   if (!r.ok) fail('job:create ' + r.error);
@@ -125,7 +156,15 @@ async function main() {
   console.log('log tail:', logs.slice(-3).map((l) => l.kind + ': ' + l.text).join(' | '));
   if (nw) console.log('node worker computed', nw.count(), 'tiles');
   console.log('per-worker:', JSON.stringify(job.metrics?.perWorker));
-  if (job.state !== 'completed' || accepted !== job.totalTiles || !identical) fail('assertions');
+  if (!['completed', 'settling'].includes(job.state) || accepted !== job.totalTiles || !identical) fail('assertions');
+  if (infra.settlement.enabled) {
+    for (let i = 0; i < 1800 && ([...payments.values()].some((p) => p.state === 'pending') || payments.size === 0); i++) await sleep(100);
+    for (let i = 0; i < 1800 && finalState !== 'completed' && finalState !== 'failed'; i++) await sleep(100);
+    console.log('final job state:', finalState);
+    for (const l of logs.filter((l) => l.kind === 'pay' || l.kind === 'plan' || l.kind === 'warn')) console.log('LOG', l.kind + ':', l.text);
+    for (const p of payments.values()) console.log('PAYMENT', p.state, p.ensName, p.recipient, p.amount, p.txHash ?? '', p.error ?? '');
+    if (process.argv.includes('--require-payments') && ![...payments.values()].some((p) => p.state === 'confirmed')) fail('no confirmed payment');
+  }
   if (BROWSER && workerIds.size < NB) fail(`only ${workerIds.size}/${NB} browser contexts contributed accepted tiles`);
   console.log('PASS');
   cleanup(); process.exit(0);

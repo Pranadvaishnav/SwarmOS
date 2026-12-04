@@ -10,6 +10,25 @@ export interface CanvasSink { plan(spec: MandelbrotSpec): void; tile(t: TileResu
 /** A travelling dot. Only created from real server events (worker:updated activeTasks rise, tile:accepted). */
 export interface Pulse { id: number; workerId: string; dir: 'out' | 'in' }
 
+/** Transient caption for a real runtime event (join, identity resolved, replan). */
+export interface Toast { id: number; kind: 'join' | 'identity' | 'replan' | 'leave'; text: string }
+
+/** Who gained / lost / changed share between two plans. Derived only from the server's job.plan. */
+export interface ReplanDiff {
+  id: number; at: number; planner: JobPlan['planner']; model?: string; strategy: JobPlan['strategy']; summary: string; reason?: string;
+  gained: { name: string; weight: number }[]; lost: { name: string; weight: number }[]; changed: { name: string; from: number; to: number }[];
+}
+
+export function diffPlans(a: JobPlan, b: JobPlan): Omit<ReplanDiff, 'id' | 'at' | 'reason'> | null {
+  const am = new Map(a.allocations.filter((x) => x.weight > 0).map((x) => [x.workerId, x]));
+  const bm = new Map(b.allocations.filter((x) => x.weight > 0).map((x) => [x.workerId, x]));
+  const gained: ReplanDiff['gained'] = [], lost: ReplanDiff['lost'] = [], changed: ReplanDiff['changed'] = [];
+  for (const [id, x] of bm) { const o = am.get(id); if (!o) gained.push({ name: x.ensName, weight: x.weight }); else if (Math.abs(o.weight - x.weight) >= 0.02) changed.push({ name: x.ensName, from: o.weight, to: x.weight }); }
+  for (const [id, x] of am) if (!bm.has(id)) lost.push({ name: x.ensName, weight: x.weight });
+  if (!gained.length && !lost.length && !changed.length) return null;
+  return { planner: b.planner, model: b.model, strategy: b.strategy, summary: b.summary, gained, lost, changed };
+}
+
 export type Conn = 'connecting' | 'connected' | 'reconnecting' | 'error';
 
 export function upsertPayment(ps: PaymentEvent[], p: PaymentEvent): PaymentEvent[] {
@@ -30,11 +49,23 @@ export function useOwnerRoom(roomId: string, sink: MutableRefObject<CanvasSink |
   const [payments, setPayments] = useState<PaymentEvent[]>([]);
   const [pulses, setPulses] = useState<Pulse[]>([]);
   const [ping, setPing] = useState(0);
+  const [replan, setReplan] = useState<ReplanDiff | null>(null);
+  const [arrivals, setArrivals] = useState<Record<string, number>>({});
+  const [planKey, setPlanKey] = useState(0);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const planRef = useRef<JobPlan | null>(null);
+  const logRef = useRef<AgentLogLine[]>([]);
+  const toastId = useRef(0);
   const workersRef = useRef<WorkerPublic[]>([]);
   const pulseId = useRef(0);
 
   const addPulse = useCallback((workerId: string, dir: Pulse['dir']) => {
     setPulses((ps) => [...ps.slice(-39), { id: ++pulseId.current, workerId, dir }]);
+  }, []);
+  const addToast = useCallback((kind: Toast['kind'], text: string) => {
+    const id = ++toastId.current;
+    setToasts((t) => [...t.slice(-3), { id, kind, text }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 6000);
   }, []);
   const dropPulse = useCallback((id: number) => setPulses((ps) => ps.filter((p) => p.id !== id)), []);
 
@@ -44,7 +75,8 @@ export function useOwnerRoom(roomId: string, sink: MutableRefObject<CanvasSink |
     const apply = (st: RoomState) => {
       setW(st.workers); setJob(st.job); setLog(st.log); setOrchestrator(st.orchestrator); setInfra(st.infra ?? null);
       setPayments(st.payments ?? []);
-      if (st.job?.plan) setPlan(st.job.plan);
+      logRef.current = st.log;
+      if (st.job?.plan) { setPlan(st.job.plan); planRef.current = st.job.plan; }
     };
     const join = () => {
       const ownerToken = store.get('swarm:owner:' + roomId);
@@ -53,34 +85,54 @@ export function useOwnerRoom(roomId: string, sink: MutableRefObject<CanvasSink |
         else { setConn('error'); setError(r.error ?? 'could not join'); }
       });
     };
-    const onPlanned = (p: JobPlan) => { setPlan(p); sink.current?.plan(p.spec); };
+    const onPlanned = (p: JobPlan) => { setPlan(p); planRef.current = p; setReplan(null); setPlanKey((k) => k + 1); sink.current?.plan(p.spec); };
+    // job:updated carries the whole job every time; only an allocation change is a replan.
+    const onJobUpdated = (j: JobPublic) => {
+      setJob(j);
+      const prev = planRef.current, next = j.plan;
+      if (!next) return;
+      planRef.current = next;
+      if (!prev || prev === next) return;
+      const d = diffPlans(prev, next);
+      if (!d) return;
+      const reason = [...logRef.current].reverse().find((l) => l.kind === 'think' && l.text.startsWith('replanning'))?.text;
+      setPlan(next); setPlanKey((k) => k + 1);
+      setReplan({ ...d, id: Date.now(), at: Date.now(), reason });
+      addToast('replan', 'Agent replanned: recruitment updated');
+    };
     const onTile = (t: TileResult) => { sink.current?.tile(t); addPulse(t.workerId, 'in'); };
+    const onJoined = (w: WorkerPublic) => { if (!workersRef.current.some((x) => x.workerId === w.workerId)) addToast('join', `${w.label} joined the swarm`); onWorker(w); };
     const onWorker = (w: WorkerPublic) => {
       const prev = workersRef.current.find((x) => x.workerId === w.workerId);
+      if (prev && prev.identityStatus !== 'resolved' && w.identityStatus === 'resolved' && w.identity?.ensName) {
+        addToast('identity', w.identity.eligible ? `${w.identity.ensName} resolved from ENS` : `${w.identity.ensName} ineligible: ${w.identity.reason ?? 'see identity'}`);
+      }
       if (prev && w.activeTasks > prev.activeTasks) addPulse(w.workerId, 'out');
+      // The agent "arrives" at a device only when the server actually assigned it a tile (activeTasks 0 -> n).
+      if (w.activeTasks > 0 && (prev?.activeTasks ?? 0) === 0) setArrivals((a) => ({ ...a, [w.workerId]: (a[w.workerId] ?? 0) + 1 }));
       setW(prev ? workersRef.current.map((x) => (x.workerId === w.workerId ? w : x)) : [...workersRef.current, w]);
     };
-    const onLeft = ({ workerId }: { workerId: string }) => setW(workersRef.current.filter((x) => x.workerId !== workerId));
-    const onLog = (l: AgentLogLine) => { setLog((ls) => [...ls.slice(-299), l]); setPing((n) => n + 1); };
+    const onLeft = ({ workerId }: { workerId: string }) => { const g = workersRef.current.find((x) => x.workerId === workerId); if (g) addToast('leave', `${g.identity?.ensName ?? g.label} left`); setW(workersRef.current.filter((x) => x.workerId !== workerId)); };
+    const onLog = (l: AgentLogLine) => { logRef.current = [...logRef.current.slice(-299), l]; setLog((ls) => [...ls.slice(-299), l]); setPing((n) => n + 1); };
     const onPay = (p: PaymentEvent) => setPayments((ps) => upsertPayment(ps, p));
     const onDisc = () => setConn((c) => (c === 'error' ? c : 'reconnecting'));
 
     s.on('connect', join); s.on('disconnect', onDisc); s.on('connect_error', onDisc);
     s.on(EV.roomState, apply);
     s.on(EV.jobPlanned, onPlanned); s.on(EV.tileAccepted, onTile);
-    s.on(EV.workerJoined, onWorker); s.on(EV.workerUpdated, onWorker); s.on(EV.workerLeft, onLeft);
-    s.on(EV.jobUpdated, setJob); s.on(EV.jobCompleted, setJob); s.on(EV.agentLog, onLog);
+    s.on(EV.workerJoined, onJoined); s.on(EV.workerUpdated, onWorker); s.on(EV.workerLeft, onLeft);
+    s.on(EV.jobUpdated, onJobUpdated); s.on(EV.jobCompleted, setJob); s.on(EV.agentLog, onLog);
     s.on(EV.paymentPending, onPay); s.on(EV.paymentConfirmed, onPay); s.on(EV.paymentFailed, onPay);
     if (s.connected) join();
     return () => {
       s.off('connect', join); s.off('disconnect', onDisc); s.off('connect_error', onDisc);
       s.off(EV.roomState, apply);
       s.off(EV.jobPlanned, onPlanned); s.off(EV.tileAccepted, onTile);
-      s.off(EV.workerJoined, onWorker); s.off(EV.workerUpdated, onWorker); s.off(EV.workerLeft, onLeft);
-      s.off(EV.jobUpdated, setJob); s.off(EV.jobCompleted, setJob); s.off(EV.agentLog, onLog);
+      s.off(EV.workerJoined, onJoined); s.off(EV.workerUpdated, onWorker); s.off(EV.workerLeft, onLeft);
+      s.off(EV.jobUpdated, onJobUpdated); s.off(EV.jobCompleted, setJob); s.off(EV.agentLog, onLog);
       s.off(EV.paymentPending, onPay); s.off(EV.paymentConfirmed, onPay); s.off(EV.paymentFailed, onPay);
     };
-  }, [roomId, sink, addPulse]);
+  }, [roomId, sink, addPulse, addToast]);
 
-  return { infra, conn, error, orchestrator, workers, job, plan, log, payments, pulses, dropPulse, ping };
+  return { infra, conn, error, orchestrator, workers, job, plan, log, payments, pulses, dropPulse, ping, arrivals, replan, planKey, toasts };
 }
