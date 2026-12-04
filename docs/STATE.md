@@ -1,6 +1,6 @@
 # STATE (source of truth — replace, don't append)
 
-Updated 2026-12-05 ~03:30 IST. Deadline: see BLOCKERS #1.
+Updated 2026-12-05 ~03:30 IST. Deadline: 2026-12-06 17:30 IST (12:00 UTC).
 
 | Milestone | Status | Evidence |
 |---|---|---|
@@ -14,7 +14,7 @@ Components:
 - Security: adversarial suite 121 PASS / 0 FAIL (tests/security/REPORT.md).
 - Worker wallet: browser-generated Tachi test key (apps/web/src/wallet.ts); address sent as payoutAddress; published to ENS by issuer.
 - Frontend: polished owner (orb, swarm, canvas above fold, infra chips, payments) + worker (consent, arrival card, identity, wallet, earnings); screenshots in docs/screenshots. Payment/ENS-issuing states not yet seen live.
-- Deploy: Dockerfile + railway.json (single replica, /healthz); docker image builds + serves SPA, API, Socket.IO locally (verified). Railway WS support verified from docs.
+- Deploy: Dockerfile (Railway auto-detect; railway.json removed as deprecated); docker image builds + serves SPA, API, Socket.IO locally (verified). Railway WS support verified from docs.
 
 Run: `npm run dev -w apps/server` + `npm run dev -w apps/web`; prod: `npm run build -w apps/web && npm start -w apps/server`.
 Tests: `npm test`; e2e `node --import tsx tests/e2e/loop.mjs --browser --browsers=2 --size=1024`.
