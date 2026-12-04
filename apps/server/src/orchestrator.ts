@@ -1,15 +1,70 @@
 /** Binds scheduler + planner + rooms to Socket.IO emits. */
 import type { Server } from 'socket.io';
 import { EV, LIMITS } from '@swarmos/shared';
-import type { JobPlan, TaskAssigned, TileResult } from '@swarmos/shared';
+import type { JobPlan, PaymentEvent, TaskAssigned, TileResult, WorkerPublic } from '@swarmos/shared';
 import { partition } from '@swarmos/compute';
+import type { IdentityService } from './identity';
+import type { SettlementService } from './settlement';
+import { costOf, formatUnits, parsePrice, toBaseUnits, worstCaseCost } from './pricing';
 import { Scheduler, type Assignment, type Revoked, type CompleteResult } from './scheduler';
 import type { Room, RoomManager, WorkerRec, JobRun } from './rooms';
 import type { Planner } from './planner';
-import { onTilesAccepted } from './hooks';
 
 export class Orchestrator {
-  constructor(private io: Server, private rooms: RoomManager, private planner: Planner) {}
+  constructor(
+    private io: Server, private rooms: RoomManager, private planner: Planner,
+    private identity?: IdentityService, private settlement?: SettlementService,
+  ) {}
+
+  /** Max per-job budget for the public demo (whole tSWARM). Deterministic; the LLM cannot raise it. */
+  private readonly maxBudget = Math.min(Number(process.env.DEMO_MAX_BUDGET ?? LIMITS.maxBudgetUnits), LIMITS.maxBudgetUnits);
+
+  /** ENS-gated eligibility. Without ENS configured (local dev) every sharing worker is eligible but cannot be paid. */
+  eligible(w: WorkerPublic, maxPrice?: bigint): boolean {
+    if (!this.identity?.enabled) return true;
+    if (!w.identity?.eligible) return false;
+    if (maxPrice !== undefined) {
+      const p = parsePrice(w.identity.price);
+      if (p === null || p > maxPrice) return false;
+    }
+    return true;
+  }
+  private schedView(room: Room, w: WorkerRec) {
+    const maxPrice = (room.job as (JobRun & { maxPrice?: bigint }) | null)?.maxPrice;
+    return {
+      workerId: w.pub.workerId, sharing: w.pub.sharing && this.eligible(w.pub, maxPrice),
+      maxConcurrent: w.pub.capabilities.maxConcurrent, bench: w.pub.capabilities.benchItersPerMs,
+    };
+  }
+
+  /** Resolve (or issue, then resolve) a worker's ENS identity. Never blocks the socket handler. */
+  async establishIdentity(room: Room, w: WorkerRec, claim: { ensName?: string; payoutAddress?: `0x${string}` }) {
+    const ids = this.identity;
+    if (!ids?.enabled) return;
+    if (w.pub.identityStatus === 'issuing' || w.pub.identityStatus === 'resolving') return;
+    let name = claim.ensName ?? w.pub.identity?.ensName;
+    try {
+      if (!name && claim.payoutAddress && ids.canIssue) {
+        w.pub.identityStatus = 'issuing'; this.pushWorker(room, w);
+        this.log(room, 'identity', `minting ENS identity for ${w.pub.label} under ${ids.parent} (Sepolia)…`);
+        const out = await ids.issue(w.pub.label, claim.payoutAddress);
+        name = out.name;
+        this.log(room, 'identity', `issued ${out.name}${out.txHash ? ' — tx ' + out.txHash.slice(0, 10) + '…' : ''}`);
+      }
+      if (!name) { w.pub.identityStatus = 'none'; this.pushWorker(room, w); return; }
+      w.pub.identityStatus = 'resolving'; this.pushWorker(room, w);
+      const id = await ids.resolve(name, true);
+      w.pub.identity = id;
+      w.pub.identityStatus = id.eligible ? 'resolved' : 'failed';
+      this.log(room, 'identity', id.eligible
+        ? `resolved ${name} via ENS: workloads=${id.workloads.join(',')}, price=${formatUnits(parsePrice(id.price) ?? 0n)} tSWARM/GI, payout ${id.payoutAddress?.slice(0, 10)}…`
+        : `${name} is NOT eligible: ${id.reason}`);
+    } catch (e) {
+      w.pub.identityStatus = 'failed';
+      this.log(room, 'warn', `identity for ${w.pub.label} failed: ${(e as Error).message}`);
+    }
+    if (room.workers.get(w.pub.workerId) === w) this.syncWorker(room, w);
+  }
 
   private toOwner(room: Room, ev: string, ...args: unknown[]) { this.io.to(room.id + ':owner').emit(ev, ...args); }
   private toAll(room: Room, ev: string, ...args: unknown[]) { this.io.to(room.id).emit(ev, ...args); }
@@ -26,10 +81,7 @@ export class Orchestrator {
   syncWorker(room: Room, w: WorkerRec) {
     const sched = room.job?.sched;
     if (sched) {
-      const revoked = sched.upsertWorker({
-        workerId: w.pub.workerId, sharing: w.pub.sharing,
-        maxConcurrent: w.pub.capabilities.maxConcurrent, bench: w.pub.capabilities.benchItersPerMs,
-      });
+      const revoked = sched.upsertWorker(this.schedView(room, w));
       this.announceRevoked(room, revoked);
     }
     this.pushWorker(room, w);
@@ -95,38 +147,70 @@ export class Orchestrator {
   async createJob(room: Room, prompt: string, budget: number): Promise<{ ok: true } | { ok: false; error: string }> {
     const cur = room.job?.pub.state;
     if (cur === 'planning' || cur === 'running') return { ok: false, error: 'a job is already active' };
-    const jobId = 'job-' + Date.now().toString(36);
+    if (!(budget > 0) || budget > this.maxBudget) return { ok: false, error: `budget must be between 0 and ${this.maxBudget} tSWARM (public demo cap)` };
+    const jobId = 'job-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+    const budgetUnits = toBaseUnits(budget);
     const run: JobRun = {
       pub: { jobId, state: 'planning', prompt, plan: null, totalTiles: 0, acceptedTiles: 0, spent: '0', createdAt: Date.now() },
-      sched: null, tiles: new Map(), perWorker: {},
+      sched: null, tiles: new Map(), perWorker: {}, budget: budgetUnits, spent: 0n, payees: new Map(),
     };
     room.job = run;
     this.toAll(room, EV.jobUpdated, run.pub);
     this.log(room, 'think', `planning job: "${prompt}" (budget ${budget})`);
+    // Live ENS re-verification at recruitment time (records may have changed since join).
+    if (this.identity?.enabled) {
+      const named = [...room.workers.values()].filter((w) => w.pub.sharing && w.pub.identity?.ensName);
+      await Promise.all(named.map(async (w) => {
+        const before = w.pub.identity!.eligible;
+        const id = await this.identity!.resolve(w.pub.identity!.ensName, true);
+        w.pub.identity = id; w.pub.identityStatus = id.eligible ? 'resolved' : 'failed';
+        if (before !== id.eligible) this.log(room, 'identity', `${id.ensName} eligibility changed via ENS: ${id.eligible ? 'eligible' : 'excluded — ' + id.reason}`);
+        this.pushWorker(room, w);
+      }));
+      this.log(room, 'identity', `re-verified ${named.length} worker identit${named.length === 1 ? 'y' : 'ies'} against live ENS records`);
+    }
+    const eligibleWorkers = [...room.workers.values()].filter((w) => w.pub.sharing && this.eligible(w.pub)).map((w) => w.pub);
     let plan: JobPlan;
     try {
-      plan = await this.planner.plan({ prompt, budget, workers: [...room.workers.values()].map((w) => w.pub) });
+      plan = await this.planner.plan({ prompt, budget, workers: eligibleWorkers });
     } catch (e) {
       run.pub.state = 'failed'; this.pushJob(room);
       this.log(room, 'warn', `planning failed: ${(e as Error).message}`);
       return { ok: false, error: 'planning failed' };
     }
+    plan = { ...plan, budget: budgetUnits.toString() }; // protocol: base units; LLM never sets money
     const rects = partition(plan.spec);
     if (rects.length > LIMITS.maxTilesPerJob) {
       run.pub.state = 'failed'; this.pushJob(room);
       return { ok: false, error: 'too many tiles' };
+    }
+    // Deterministic budget check: worst case = every tile priced at the most expensive admissible worker.
+    if (this.identity?.enabled) {
+      const prices = eligibleWorkers.map((w) => parsePrice(w.identity?.price)).filter((p): p is bigint => p !== null);
+      const fallback = parsePrice(this.identity.defaultPrice) ?? 0n;
+      const maxPrice = prices.length ? prices.reduce((m, p) => (p > m ? p : m), fallback) : fallback;
+      const worst = worstCaseCost(plan.spec, rects, [maxPrice]);
+      if (worst > budgetUnits) {
+        run.pub.state = 'failed'; this.pushJob(room);
+        this.log(room, 'warn', `insufficient budget: worst-case cost ${formatUnits(worst)} tSWARM > budget ${formatUnits(budgetUnits)} tSWARM`);
+        return { ok: false, error: `insufficient budget: needs up to ${formatUnits(worst)} tSWARM` };
+      }
+      (run as JobRun & { maxPrice?: bigint }).maxPrice = maxPrice;
+      this.log(room, 'think', `budget check passed: worst-case ${formatUnits(worst)} of ${formatUnits(budgetUnits)} tSWARM`);
+    }
+    if (this.settlement?.enabled && this.identity?.enabled) {
+      this.log(room, 'pay', `escrowing ${formatUnits(budgetUnits)} tSWARM for this job on Tachi Signet…`);
+      this.settlement.openJob(jobId, budgetUnits).then(
+        (r) => this.log(room, 'pay', `escrow confirmed on Tachi (${r.txHash.slice(0, 10)}…)`),
+        (e) => this.log(room, 'warn', `escrow failed: ${(e as Error).message}`),
+      );
     }
     run.sched = new Scheduler(plan.spec, rects);
     run.pub.plan = plan; run.pub.totalTiles = rects.length; run.pub.state = 'running'; run.pub.startedAt = Date.now();
     this.log(room, 'plan', `${plan.planner} planner: ${plan.summary} -> ${rects.length} tiles`);
     this.toAll(room, EV.jobPlanned, plan);
     this.pushJob(room);
-    for (const w of room.workers.values()) {
-      run.sched.upsertWorker({
-        workerId: w.pub.workerId, sharing: w.pub.sharing,
-        maxConcurrent: w.pub.capabilities.maxConcurrent, bench: w.pub.capabilities.benchItersPerMs,
-      });
-    }
+    for (const w of room.workers.values()) run.sched.upsertWorker(this.schedView(room, w));
     this.pump(room);
     return { ok: true };
   }
@@ -151,10 +235,10 @@ export class Orchestrator {
     w.pub.tilesCompleted++;
     const pw = (job.perWorker[w.pub.workerId] ??= { tiles: 0, computeMs: 0 });
     pw.tiles++; pw.computeMs += computeMs;
+    this.accrue(room, job, w, task.rect);
     this.log(room, 'verify', `verified tile ${task.taskId} from ${w.pub.label} (24-sample spot-check passed, ${computeMs.toFixed(0)} ms)`);
     const tile: TileResult = { jobId: job.pub.jobId, taskId: task.taskId, workerId: w.pub.workerId, rect: task.rect, iterations: buf };
     this.toOwner(room, EV.tileAccepted, tile);
-    onTilesAccepted(job.pub, w.pub, [{ taskId: task.taskId, rect: task.rect }]);
     if (job.sched.done) {
       job.pub.state = 'completed'; job.pub.finishedAt = Date.now();
       job.pub.metrics = {
@@ -162,9 +246,14 @@ export class Orchestrator {
         computeMsTotal: Object.values(job.perWorker).reduce((s, x) => s + x.computeMs, 0),
         perWorker: job.perWorker,
       };
+      const settle = this.settlement?.enabled && this.identity?.enabled && job.payees.size > 0;
+      if (settle) job.pub.state = 'settling';
       this.pushJob(room);
       this.toAll(room, EV.jobCompleted, job.pub);
-      this.log(room, 'done', `job complete: ${job.pub.totalTiles} tiles in ${(job.pub.metrics.wallMs / 1000).toFixed(1)} s`);
+      this.log(room, 'done', `render complete: ${job.pub.totalTiles} tiles in ${(job.pub.metrics.wallMs / 1000).toFixed(1)} s`);
+      if (settle) void this.settle(room, job);
+      else if (job.payees.size === 0) this.log(room, 'warn', 'no payouts: no worker had a verified ENS payout identity');
+      else this.log(room, 'warn', `payouts not sent: settlement offline (${this.settlement?.publicInfo().reason ?? 'not configured'})`);
     } else this.pushJob(room);
     this.pushWorker(room, w);
     this.pump(room);
@@ -175,6 +264,45 @@ export class Orchestrator {
     this.log(room, 'warn', `rejected ${res.taskId ?? 'unknown'} from ${w.pub.label}: ${res.reason}${res.detail ? ' (' + res.detail + ')' : ''}`);
     this.pushWorker(room, w);
     this.pump(room);
+  }
+
+  /** Price accepted work using the recipient + price snapshot taken at the worker's first accepted tile. */
+  private accrue(room: Room, job: JobRun, w: WorkerRec, rect: { x: number; y: number; w: number; h: number }) {
+    const id = w.pub.identity;
+    if (!this.identity?.enabled || !id?.eligible || !id.payoutAddress) return;
+    let payee = job.payees.get(w.pub.workerId);
+    if (!payee) {
+      const price = parsePrice(id.price);
+      if (price === null) return;
+      payee = { workerId: w.pub.workerId, ensName: id.ensName, recipient: id.payoutAddress as `0x${string}`, pricePerGI: price, amount: 0n };
+      job.payees.set(w.pub.workerId, payee);
+    }
+    const add = costOf(job.pub.plan!.spec, [rect], payee.pricePerGI);
+    const room_ = job.budget - job.spent;
+    const amt = add > room_ ? room_ : add; // never exceed the job ceiling (contract enforces too)
+    payee.amount += amt; job.spent += amt;
+    job.pub.spent = job.spent.toString();
+  }
+
+  private async settle(room: Room, job: JobRun) {
+    const emit = (p: PaymentEvent) => {
+      const i = room.payments.findIndex((x) => x.paymentId === p.paymentId);
+      if (i >= 0) room.payments[i] = p; else room.payments.push(p);
+      if (room.payments.length > 200) room.payments.shift();
+      if (p.state === 'confirmed') {
+        const w = room.workers.get(p.workerId);
+        if (w) { w.pub.earned = (BigInt(w.pub.earned || '0') + BigInt(p.amount)).toString(); this.pushWorker(room, w); }
+      }
+      const ev = p.state === 'pending' ? EV.paymentPending : p.state === 'confirmed' ? EV.paymentConfirmed : EV.paymentFailed;
+      this.toAll(room, ev, p);
+    };
+    const payees = [...job.payees.values()].filter((p) => p.amount > 0n);
+    try {
+      await this.settlement!.settleJob(job.pub.jobId, job.budget, payees, emit, (k, t) => this.log(room, k, t));
+    } finally {
+      if (room.job === job && job.pub.state === 'settling') { job.pub.state = 'completed'; this.pushJob(room); }
+      this.log(room, 'done', `settlement finished for ${job.pub.jobId}`);
+    }
   }
 
   /** Replay accepted tiles to a (re)joining owner socket. */

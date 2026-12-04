@@ -110,7 +110,7 @@ export class Scheduler {
   complete(assignmentId: string, workerId: string, buf: ArrayBuffer): CompleteResult {
     const rec = this.assignments.get(assignmentId);
     if (!rec) return { ok: false, reason: 'unknown_assignment' };
-    if (rec.workerId !== workerId) return { ok: false, reason: 'wrong_worker', taskId: rec.taskId };
+    if (rec.workerId !== workerId) return { ok: false, reason: 'wrong_worker' };
     if (rec.status === 'used') return { ok: false, reason: 'duplicate', taskId: rec.taskId, workerId };
     if (rec.status === 'revoked') return { ok: false, reason: 'stale', taskId: rec.taskId, workerId };
     const task = this.tasks.get(rec.taskId)!;

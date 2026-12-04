@@ -19,7 +19,7 @@ export const LIMITS = {
   maxTilesPerJob: 4096,
   maxConcurrentTilesPerWorker: 4,
   assignmentTimeoutMs: 30_000,
-  maxBudgetUnits: 1000, // whole test tokens per job
+  maxBudgetUnits: 25, // whole test tokens per job (public demo cap; DEMO_MAX_BUDGET may only lower it)
   maxPromptChars: 500,
 } as const;
 
@@ -99,7 +99,7 @@ export interface PlannedAllocation {
 
 export interface JobPlan {
   spec: MandelbrotSpec;
-  budget: string; // base units
+  budget: string; // token base units (18 decimals), set by the coordinator — never by the LLM
   allocations: PlannedAllocation[];
   strategy: 'greedy-fastest' | 'cheapest-first' | 'balanced';
   summary: string;
@@ -114,7 +114,7 @@ export interface JobPublic {
   plan: JobPlan | null;
   totalTiles: number;
   acceptedTiles: number;
-  spent: string;
+  spent: string; // token base units (18 decimals)
   createdAt: number;
   startedAt?: number;
   finishedAt?: number;
@@ -148,6 +148,8 @@ export const WorkerRegisterSchema = z.object({
   }),
   /** Optional ENS name the worker claims; server verifies by resolution. */
   ensName: z.string().max(255).optional(),
+  /** Worker-held Tachi payout address (browser-generated key). Published to ENS by the issuer; ENS is then authoritative. */
+  payoutAddress: z.string().regex(/^0x[0-9a-fA-F]{40}$/).optional(),
 });
 
 export const WorkerAvailabilitySchema = z.object({ sharing: z.boolean() });
@@ -240,9 +242,16 @@ export interface AgentLogLine {
   text: string;
 }
 
+export interface InfraStatus {
+  ens: { enabled: boolean; network: 'sepolia'; parent: string | null; issuing: boolean; reason: string | null };
+  settlement: { enabled: boolean; network: 'tachi-signet'; settlement: string | null; token: string | null; reason: string | null };
+  planner: { kind: 'llm' | 'deterministic'; model: string | null };
+}
+
 export interface RoomState {
   roomId: string;
   orchestrator: string; // ENS name of the orchestrator agent
+  infra?: InfraStatus;
   workers: WorkerPublic[];
   job: JobPublic | null;
   payments: PaymentEvent[];

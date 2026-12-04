@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import type { AgentLogLine, DeviceCapabilities, JobPublic, PaymentEvent, RoomState, WorkerPublic, TileRect } from '@swarmos/shared';
+import type { InfraStatus, AgentLogLine, DeviceCapabilities, JobPublic, PaymentEvent, RoomState, WorkerPublic, TileRect } from '@swarmos/shared';
 import type { Scheduler } from './scheduler';
 
 export interface StoredTile { taskId: string; rect: TileRect; workerId: string; iterations: ArrayBuffer }
@@ -35,6 +35,7 @@ const token = (n: number) => randomBytes(n).toString('hex');
 
 export class RoomManager {
   private rooms = new Map<string, Room>();
+  infra?: () => InfraStatus;
 
   create(): Room | null {
     if (this.rooms.size >= MAX_ROOMS) return null;
@@ -97,7 +98,7 @@ export class RoomManager {
     return {
       roomId: room.id, orchestrator: ORCHESTRATOR,
       workers: [...room.workers.values()].map((w) => w.pub),
-      job: room.job?.pub ?? null, payments: room.payments, log: room.log,
+      job: room.job?.pub ?? null, payments: room.payments, log: room.log, infra: this.infra?.(),
     };
   }
 }

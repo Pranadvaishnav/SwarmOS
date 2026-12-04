@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import { config as loadEnv } from 'dotenv';
 import express from 'express';
 import http from 'node:http';
 import path from 'node:path';
@@ -11,26 +11,48 @@ import {
 } from '@swarmos/shared';
 import { RoomManager, type Room, type WorkerRec } from './rooms';
 import { Orchestrator } from './orchestrator';
-import { DeterministicPlanner } from './planner';
+import { createPlanner, LlmPlanner } from './planner';
+import { IdentityService } from './identity';
+import { SettlementService } from './settlement';
 import { TokenBucket } from './ratelimit';
-import { onWorkerRegistered } from './hooks';
 
-const PORT = Number(process.env.PORT ?? 8787);
 const here = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(here, '../../..');
+loadEnv({ path: path.join(repoRoot, '.env') }); // root .env regardless of cwd (npm -w runs in apps/server)
+// Accept mis-cased provider keys (e.g. Gemini_API_Key): Windows env is case-insensitive, Linux (Railway) is not.
+for (const want of ['GEMINI_API_KEY', 'ANTHROPIC_API_KEY']) {
+  if (process.env[want]) continue;
+  const k = Object.keys(process.env).find((x) => x.toUpperCase() === want);
+  if (k) process.env[want] = process.env[k];
+}
 const dist = path.resolve(here, '../../web/dist');
 
+const PORT = Number(process.env.PORT ?? 8787);
 const app = express();
 app.disable('x-powered-by');
 app.get('/healthz', (_q, r) => r.json({ ok: true }));
 if (fs.existsSync(dist)) {
   app.use(express.static(dist));
-  app.get('*', (_q, r) => r.sendFile(path.join(dist, 'index.html')));
+  // SPA fallback — never shadow API or Socket.IO paths.
+  app.get(/^\/(?!api\/|socket\.io\/).*/, (_q, r) => r.sendFile(path.join(dist, 'index.html')));
 }
 const server = http.createServer(app);
 const io = new Server(server, { maxHttpBufferSize: 2 * 1024 * 1024, cors: { origin: process.env.CORS_ORIGIN?.split(',') ?? false } });
 
 const rooms = new RoomManager();
-const orch = new Orchestrator(io, rooms, new DeterministicPlanner());
+const planner = createPlanner();
+const identity = new IdentityService();
+const settlement = new SettlementService(repoRoot);
+rooms.infra = () => ({
+  ens: identity.publicInfo(true),
+  settlement: { ...settlement.publicInfo(), network: 'tachi-signet' as const },
+  planner: planner instanceof LlmPlanner
+    ? { kind: 'llm' as const, model: (planner as unknown as { provider: { model: string } }).provider.model }
+    : { kind: 'deterministic' as const, model: null },
+});
+console.log('[infra]', JSON.stringify(rooms.infra()));
+const orch = new Orchestrator(io, rooms, planner, identity, settlement);
+app.get('/api/infra', (_q, r) => r.json(rooms.infra!()));
 
 interface SockData { roomId?: string; role?: 'owner' | 'worker'; workerId?: string; bucket: TokenBucket }
 const dataOf = (s: Socket) => s.data as SockData;
@@ -45,8 +67,13 @@ const ackOf = (a: unknown): Ack => (typeof a === 'function' ? (a as Ack) : () =>
 io.on('connection', (socket) => {
   const d = dataOf(socket);
   d.bucket = new TokenBucket();
-  socket.use((_pkt, next) => {
-    if (d.bucket.take()) next(); else next(new Error('rate_limited'));
+  let lastLimitNotice = 0;
+  socket.use((pkt, next) => {
+    if (d.bucket.take()) return next();
+    const ack = pkt[pkt.length - 1];
+    if (typeof ack === 'function') (ack as Ack)({ ok: false, error: 'rate_limited' });
+    else if (Date.now() - lastLimitNotice > 1000) { lastLimitNotice = Date.now(); socket.emit(EV.error, { error: 'rate_limited' }); }
+    // drop the packet without passing an Error (socket.io would only emit it locally)
   });
   socket.on('error', () => {});
 
@@ -98,9 +125,9 @@ io.on('connection', (socket) => {
     if (!p.success) return a({ ok: false, error: 'invalid payload' });
     x.w.pub.label = p.data.label; x.w.pub.capabilities = p.data.capabilities;
     orch.log(x.room, 'discover', `discovered worker ${p.data.label}: ${p.data.capabilities.cores} cores, ${p.data.capabilities.benchItersPerMs.toFixed(0)} iters/ms, max ${p.data.capabilities.maxConcurrent} concurrent`);
-    onWorkerRegistered(x.w.pub);
     orch.syncWorker(x.room, x.w);
     a({ ok: true });
+    void orch.establishIdentity(x.room, x.w, { ensName: p.data.ensName, payoutAddress: p.data.payoutAddress as `0x${string}` | undefined });
   });
 
   socket.on(EV.workerAvailability, (payload: unknown, ack?: Ack) => {
