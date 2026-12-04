@@ -4,6 +4,7 @@
  * *who claims to be online*; eligibility comes from live resolution.
  */
 import { randomBytes } from 'node:crypto';
+import { safeErr } from './errors';
 import { createEnsClient, failedIdentity, type EnsClient } from '@swarmos/ens';
 import { WORKLOAD_MANDELBROT_V1, type ResolvedIdentity } from '@swarmos/shared';
 
@@ -45,7 +46,7 @@ export class IdentityService {
     try {
       return await this.client.resolveAgent(name, { requiredWorkload: WORKLOAD_MANDELBROT_V1, bypassCache });
     } catch (e) {
-      return failedIdentity(name, 'resolution error: ' + (e as Error).message, 'sepolia', Date.now());
+      return failedIdentity(name, 'resolution error: ' + safeErr(e), 'sepolia', Date.now());
     }
   }
 

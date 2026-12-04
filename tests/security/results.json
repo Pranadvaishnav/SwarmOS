@@ -1,5 +1,5 @@
 {
-  "ranAt": "2026-12-04T22:47:28.149Z",
+  "ranAt": "2026-12-04T23:02:24.773Z",
   "results": [
     {
       "group": "1-authz",
@@ -273,13 +273,13 @@
     },
     {
       "group": "2-malformed",
-      "name": "room:join rejected: payload={\"roomId\":\"5211304594\",\"role\":\"admin\"}",
+      "name": "room:join rejected: payload={\"roomId\":\"dae717080e\",\"role\":\"admin\"}",
       "status": "PASS",
       "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
     },
     {
       "group": "2-malformed",
-      "name": "room:join rejected: payload={\"roomId\":\"5211304594\",\"role\":\"worker\",\"sessionToken\":\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"}",
+      "name": "room:join rejected: payload={\"roomId\":\"dae717080e\",\"role\":\"worker\",\"sessionToken\":\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"}",
       "status": "PASS",
       "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
     },
@@ -389,7 +389,7 @@
       "group": "2-malformed",
       "name": "extra fields cannot overwrite workerId/earned; no prototype pollution",
       "status": "PASS",
-      "evidence": "workerId=w-87265ae7 earned=0"
+      "evidence": "workerId=w-afa9af0a earned=0"
     },
     {
       "group": "2-malformed",
@@ -449,7 +449,7 @@
       "group": "4-cross-worker",
       "name": "B submitting A's assignmentId (correct pixels) -> rejected wrong_worker",
       "status": "PASS",
-      "evidence": "{\"assignmentId\":\"c079f15c4b9806756250bbfcac4a6708\",\"reason\":\"wrong_worker\"}"
+      "evidence": "{\"assignmentId\":\"2fcfe471a251271ffb09e406beea92a4\",\"reason\":\"wrong_worker\"}"
     },
     {
       "group": "4-cross-worker",
@@ -461,7 +461,7 @@
       "group": "4-cross-worker",
       "name": "A's assignment not burned by B's attempt; A completes it, attributed to A",
       "status": "PASS",
-      "evidence": "workerId=w-3d3fc8e0 A=w-3d3fc8e0"
+      "evidence": "workerId=w-e7febb21 A=w-e7febb21"
     },
     {
       "group": "4-cross-worker",
@@ -497,7 +497,7 @@
       "group": "5-forged",
       "name": "forged data never accepted so far",
       "status": "PASS",
-      "evidence": "accepted workers=w-1a79e7d1"
+      "evidence": "accepted workers=w-f502fd51"
     },
     {
       "group": "5-forged",
@@ -539,19 +539,19 @@
       "group": "8-ratelimit",
       "name": "other socket stays responsive during flood",
       "status": "PASS",
-      "evidence": "owner ack latencies ms=57,2,1,1,0"
+      "evidence": "owner ack latencies ms=54,0,1,0,1"
     },
     {
       "group": "8-ratelimit",
-      "name": "flooding socket throttled (acks 123/2000)",
+      "name": "flooding socket throttled (acks 122/2000)",
       "status": "PASS",
-      "evidence": "acked=123 of 2000 sent (bucket 120 + 60/s)"
+      "evidence": "acked=122 of 2000 sent (bucket 120 + 60/s)"
     },
     {
       "group": "8-ratelimit",
       "name": "flooder receives explicit rate_limited error",
       "status": "PASS",
-      "evidence": "rate_limited acks=1877, error events=0"
+      "evidence": "rate_limited acks=1878, error events=0"
     },
     {
       "group": "8-ratelimit",
@@ -617,7 +617,7 @@
       "group": "10-sharing",
       "name": "stop sharing -> all assigned tiles revoked immediately (stopped_sharing)",
       "status": "PASS",
-      "evidence": "1 ms, reasons=[\"stopped_sharing\",\"stopped_sharing\",\"stopped_sharing\",\"stopped_sharing\"]"
+      "evidence": "2 ms, reasons=[\"stopped_sharing\",\"stopped_sharing\",\"stopped_sharing\",\"stopped_sharing\"]"
     },
     {
       "group": "10-sharing",
@@ -629,7 +629,7 @@
       "group": "10-sharing",
       "name": "completion of revoked tile rejected (stale), nothing accepted",
       "status": "PASS",
-      "evidence": "{\"assignmentId\":\"933c8a36d53a81b12dc63175ad5d135d\",\"taskId\":\"t0\",\"reason\":\"stale\"}"
+      "evidence": "{\"assignmentId\":\"0b942bd069709c9018eae50029eb1a83\",\"taskId\":\"t0\",\"reason\":\"stale\"}"
     },
     {
       "group": "10-sharing",
@@ -677,7 +677,7 @@
       "group": "11-nonmember",
       "name": "worker in room B cannot complete room A assignment (cross-room)",
       "status": "PASS",
-      "evidence": "{\"assignmentId\":\"54f33d63de62b7669203959bd015ba0a\",\"reason\":\"unknown_assignment\"}"
+      "evidence": "{\"assignmentId\":\"f67c5e24769c7a6da42109cde1aebbf0\",\"reason\":\"unknown_assignment\"}"
     },
     {
       "group": "11-nonmember",

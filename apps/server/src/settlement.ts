@@ -10,6 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { createSettlementClient, SettlementError, type SettlementClient, type TxResult } from '@swarmos/tachi';
 import type { PaymentEvent } from '@swarmos/shared';
 import { formatUnits } from './pricing';
+import { safeErr } from './errors';
 import type { Journal, JournalEntry } from './journal';
 
 export interface Deployment {
@@ -24,6 +25,8 @@ export class SettlementService {
   readonly deployment: Deployment | null;
   readonly disabledReason: string | null;
   private opened = new Map<string, Promise<TxResult>>();
+  /** receiptIds of live settleJob payouts in progress; recovery must not touch them. */
+  private inflight = new Set<string>();
 
   constructor(rootDir: string, private journal?: Journal, inject?: { client: SettlementClient; deployment?: Deployment }) {
     if (inject) { this.client = inject.client; this.deployment = inject.deployment ?? null; this.disabledReason = null; return; }
@@ -59,7 +62,15 @@ export class SettlementService {
   }
   get escrowCapacity() { return this.capacity; }
   /** Guard before escrow: returns an error message if the budget cannot be escrowed; otherwise reserves it. */
-  async reserveEscrow(budget: bigint): Promise<string | null> {
+  private reserveLock: Promise<unknown> = Promise.resolve();
+  /** Serialized: concurrent callers must each see the others' reservations (read-then-reserve is not atomic across the await). */
+  reserveEscrow(budget: bigint): Promise<string | null> {
+    const run = () => this.reserveEscrowNow(budget);
+    const p = this.reserveLock.then(run, run);
+    this.reserveLock = p.catch(() => undefined);
+    return p;
+  }
+  private async reserveEscrowNow(budget: bigint): Promise<string | null> {
     if (!this.client) return null;
     const cap = await this.refreshCapacity();
     if (cap === null) return null; // unreadable: do not block; openJob will fail honestly if it must
@@ -109,12 +120,13 @@ export class SettlementService {
         recipient: p.recipient, amount: p.amount.toString(), state: 'pending', network: 'tachi-signet',
       };
       if (openErr) {
-        emit({ ...ev, state: 'failed', error: 'job escrow failed: ' + (openErr as Error).message });
+        emit({ ...ev, state: 'failed', error: 'job escrow failed: ' + safeErr(openErr) });
         continue;
       }
       const receiptId = `${jobId}:${p.workerId}`;
       const jr: JournalEntry = { jobId, receiptId, workerId: p.workerId, ensName: p.ensName, recipient: p.recipient, amount: p.amount.toString(), budget: budget.toString(), state: 'intent' };
       this.journal?.append(jr); // intent BEFORE sending, so a crash can be reconciled
+      this.inflight.add(receiptId);
       emit(ev);
       log('pay', `paying ${formatUnits(p.amount)} tSWARM to ${p.ensName} → ${p.recipient.slice(0, 10)}…`);
       try {
@@ -124,16 +136,16 @@ export class SettlementService {
         log('pay', `payout to ${p.ensName} confirmed (receipt verified)`);
       } catch (e) {
         const err = e as SettlementError;
-        this.journal?.append({ ...jr, state: 'failed', txHash: err.txHash, note: err.message.slice(0, 200) });
-        emit({ ...ev, state: 'failed', error: `${err.kind ?? 'error'}: ${err.message}`, txHash: err.txHash });
-        log('warn', `payout to ${p.ensName} failed: ${err.message}`);
-      }
+        this.journal?.append({ ...jr, state: 'failed', txHash: err.txHash, note: safeErr(err, 200) });
+        emit({ ...ev, state: 'failed', error: `${err.kind ?? 'error'}: ${safeErr(err)}`, txHash: err.txHash });
+        log('warn', `payout to ${p.ensName} failed: ${safeErr(err)}`);
+      } finally { this.inflight.delete(receiptId); }
     }
     if (!openErr) {
       try {
         const f = await this.client.finalizeJob(jobId);
         log('pay', `job finalized on Tachi; unused budget refunded (${f.txHash.slice(0, 10)}…)`);
-      } catch (e) { log('warn', `finalize failed: ${(e as Error).message}`); }
+      } catch (e) { log('warn', `finalize failed: ${safeErr(e)}`); }
     }
   }
 
@@ -146,6 +158,7 @@ export class SettlementService {
     if (!this.client || !this.journal) return res;
     const jobs = new Set<string>();
     for (const e of this.journal.pending()) {
+      if (this.inflight.has(e.receiptId)) continue; // a live settle owns this receipt
       const out = (state: JournalEntry['state'], extra: Partial<JournalEntry>) => this.journal!.append({ ...e, state, ...extra });
       try {
         const job = await this.client.getJob(e.jobId);
@@ -159,7 +172,7 @@ export class SettlementService {
         const r = await this.client.payout({ jobId: e.jobId, receiptId: e.receiptId, recipient: e.recipient as `0x${string}`, amount: BigInt(e.amount) });
         out('confirmed', { txHash: r.txHash, note: 'recovered: payout re-attempted after restart' }); res.retried++; res.confirmed++;
         log('pay', `recovered ${e.receiptId}: payout sent (${r.txHash.slice(0, 10)}…)`); jobs.add(e.jobId);
-      } catch (err) { log('warn', `recovery of ${e.receiptId} errored (left as intent): ${(err as Error).message}`); }
+      } catch (err) { log('warn', `recovery of ${e.receiptId} errored (left as intent): ${safeErr(err)}`); }
     }
     for (const j of jobs) { try { await this.client.finalizeJob(j); } catch { /* already finalized or not open */ } }
     return res;

@@ -21,7 +21,15 @@ export class JobLimiter {
     if (this.global.length >= this.o.globalMax) return `rate limit: this public demo is capped at ${this.o.globalMax} jobs per hour across all rooms; try again later`;
     return null;
   }
-  record(roomId: string) {
-    const r = this.room.get(roomId) ?? []; r.push(this.o.now()); this.room.set(roomId, r); this.global.push(this.o.now());
+  /** Record an attempt synchronously with check() (no await in between) so concurrent creates cannot share capacity. */
+  record(roomId: string): number {
+    const t = this.o.now();
+    const r = this.room.get(roomId) ?? []; r.push(t); this.room.set(roomId, r); this.global.push(t);
+    return t;
+  }
+  /** Undo one record (attempt refused before any resources were used). */
+  forget(roomId: string, t: number) {
+    const drop = (a: number[] | undefined) => { const i = a ? a.indexOf(t) : -1; if (a && i >= 0) a.splice(i, 1); };
+    drop(this.room.get(roomId)); drop(this.global);
   }
 }

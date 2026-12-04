@@ -70,7 +70,10 @@ export class RoomManager {
       const existing = room.workers.get(restored.workerId);
       if (existing) existing.socketId = socketId; // same worker re-bound
       else {
-        const rec = { pub: { ...restored, sharing: false, activeTasks: 0 }, socketId, sessionToken: sessionToken!, lastSeen: Date.now() };
+        // An in-flight resolve/issue died with the old socket; do not restore a status that would block re-registration forever.
+        const st = restored.identityStatus;
+        const identityStatus = st === 'resolving' || st === 'issuing' ? (restored.identity ? (restored.identity.eligible ? 'resolved' : 'failed') : 'none') : st;
+        const rec = { pub: { ...restored, identityStatus, sharing: false, activeTasks: 0 }, socketId, sessionToken: sessionToken!, lastSeen: Date.now() };
         room.workers.set(rec.pub.workerId, rec);
         return rec;
       }

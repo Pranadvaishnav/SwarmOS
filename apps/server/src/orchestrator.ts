@@ -1,8 +1,9 @@
 /** Binds scheduler + planner + rooms to Socket.IO emits. */
 import type { Server } from 'socket.io';
-import { EV, LIMITS } from '@swarmos/shared';
+import { EV, LIMITS, MandelbrotSpecSchema } from '@swarmos/shared';
 import type { JobPlan, PaymentEvent, TaskAssigned, TileResult, WorkerPublic } from '@swarmos/shared';
 import { partition } from '@swarmos/compute';
+import { failedIdentity } from '@swarmos/ens';
 import type { IdentityService } from './identity';
 import type { SettlementService } from './settlement';
 import { costOf, formatUnits, parsePrice, toBaseUnits, worstCaseCost } from './pricing';
@@ -10,6 +11,7 @@ import { Scheduler, type Assignment, type Revoked, type CompleteResult } from '.
 import type { Room, RoomManager, WorkerRec, JobRun } from './rooms';
 import type { Planner } from './planner';
 import { JobLimiter, type JobLimitOpts } from './jobLimits';
+import { safeErr } from './errors';
 
 export interface OrchestratorOpts { replanDebounceMs?: number; maxReplans?: number; now?: () => number; limits?: JobLimitOpts; maxBudget?: number }
 const REPLAN_MIN_REMAINING = 0.2;
@@ -20,6 +22,8 @@ export class Orchestrator {
     private identity?: IdentityService, private settlement?: SettlementService, private opts: OrchestratorOpts = {},
   ) { this.limiter = new JobLimiter(opts.limits); }
   private limiter: JobLimiter;
+  /** Rooms with a job:create in flight (set synchronously, before any await). */
+  private creating = new Set<string>();
   private now() { return (this.opts.now ?? Date.now)(); }
 
   /** Max per-job budget for the public demo (whole tSWARM). Deterministic; the LLM cannot raise it. */
@@ -80,7 +84,7 @@ export class Orchestrator {
   private applyAllocations(room: Room, job: JobRun, plan: JobPlan) {
     const el = new Map(this.eligibleNow(room).map((w) => [w.pub.workerId, w]));
     job.recruited = new Set(); job.weights = new Map();
-    for (const a of plan.allocations) if (el.has(a.workerId) && a.weight > 0) { job.recruited.add(a.workerId); job.weights.set(a.workerId, a.weight); }
+    for (const a of plan.allocations) if (el.has(a.workerId) && Number.isFinite(a.weight) && a.weight > 0) { job.recruited.add(a.workerId); job.weights.set(a.workerId, a.weight); }
     job.known = new Set(el.keys());
   }
   private logAllocations(room: Room, plan: JobPlan) {
@@ -126,7 +130,7 @@ export class Orchestrator {
       if (job.recruited.size === 0) this.ensureRecruited(room);
       this.logAllocations(room, plan);
     } catch (e) {
-      this.log(room, 'warn', `replan failed: ${(e as Error).message}; keeping current recruitment`);
+      this.log(room, 'warn', `replan failed: ${safeErr(e)}; keeping current recruitment`);
       this.ensureRecruited(room);
     } finally { job.replanning = false; }
     this.refreshSched(room);
@@ -158,7 +162,7 @@ export class Orchestrator {
         : `${name} is NOT eligible: ${id.reason}`);
     } catch (e) {
       w.pub.identityStatus = 'failed';
-      this.log(room, 'warn', `identity for ${w.pub.label} failed: ${(e as Error).message}`);
+      this.log(room, 'warn', `identity for ${w.pub.label} failed: ${safeErr(e)}`);
     }
     if (room.workers.get(w.pub.workerId) === w) this.syncWorker(room, w);
   }
@@ -261,17 +265,24 @@ export class Orchestrator {
 
   async createJob(room: Room, prompt: string, budget: number): Promise<{ ok: true } | { ok: false; error: string }> {
     const cur = room.job?.pub.state;
-    if (cur === 'planning' || cur === 'running') return { ok: false, error: 'a job is already active' };
-    if (!(budget > 0) || budget > this.maxBudget) return { ok: false, error: `budget must be between 0 and ${this.maxBudget} tSWARM (public demo cap)` };
+    if (cur === 'planning' || cur === 'running' || this.creating.has(room.id)) return { ok: false, error: 'a job is already active' };
+    if (!(budget > 0) || !Number.isFinite(budget) || budget > this.maxBudget) return { ok: false, error: `budget must be between 0 and ${this.maxBudget} tSWARM (public demo cap)` };
+    const budgetUnits = toBaseUnits(budget);
+    if (budgetUnits <= 0n) return { ok: false, error: 'budget too small' };
     const limited = this.limiter.check(room.id);
     if (limited) { this.log(room, 'warn', limited); return { ok: false, error: limited }; }
-    const budgetUnits = toBaseUnits(budget);
+    // Synchronously claim the room and a limiter slot BEFORE any await: concurrent creates must not share capacity.
+    this.creating.add(room.id);
+    const slot = this.limiter.record(room.id);
+    try { return await this.createJobInner(room, prompt, budget, budgetUnits, slot); } finally { this.creating.delete(room.id); }
+  }
+
+  private async createJobInner(room: Room, prompt: string, budget: number, budgetUnits: bigint, slot: number): Promise<{ ok: true } | { ok: false; error: string }> {
     const escrowing = !!(this.settlement?.enabled && this.identity?.enabled);
     if (escrowing) {
       const why = await this.settlement!.reserveEscrow(budgetUnits);
-      if (why) { this.log(room, 'warn', why); return { ok: false, error: why }; }
+      if (why) { this.limiter.forget(room.id, slot); this.log(room, 'warn', why); return { ok: false, error: why }; }
     }
-    this.limiter.record(room.id);
     const release = () => { if (escrowing) this.settlement!.releaseEscrow(budgetUnits); };
     const jobId = 'job-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
     const run: JobRun = {
@@ -287,7 +298,9 @@ export class Orchestrator {
       const named = [...room.workers.values()].filter((w) => w.pub.sharing && w.pub.identity?.ensName);
       await Promise.all(named.map(async (w) => {
         const before = w.pub.identity!.eligible;
-        const id = await this.identity!.resolve(w.pub.identity!.ensName, true);
+        const nm = w.pub.identity!.ensName;
+        // resolve() must not throw, but a failure here would strand the job in 'planning' with escrow reserved.
+        const id = await this.identity!.resolve(nm, true).catch((e) => failedIdentity(nm, 'resolution error: ' + safeErr(e), 'sepolia', Date.now()));
         w.pub.identity = id; w.pub.identityStatus = id.eligible ? 'resolved' : 'failed';
         if (before !== id.eligible) this.log(room, 'identity', `${id.ensName} eligibility changed via ENS: ${id.eligible ? 'eligible' : 'excluded — ' + id.reason}`);
         this.pushWorker(room, w);
@@ -300,10 +313,16 @@ export class Orchestrator {
       plan = await this.planner.plan({ prompt, budget, workers: eligibleWorkers });
     } catch (e) {
       release(); run.pub.state = 'failed'; this.pushJob(room);
-      this.log(room, 'warn', `planning failed: ${(e as Error).message}`);
+      this.log(room, 'warn', `planning failed: ${safeErr(e)}`);
       return { ok: false, error: 'planning failed' };
     }
     plan = { ...plan, budget: budgetUnits.toString() }; // protocol: base units; LLM never sets money
+    // Deterministic validation of the proposal against schema + LIMITS (a Planner implementation is not trusted).
+    if (!MandelbrotSpecSchema.safeParse(plan.spec).success || plan.spec.width * plan.spec.height > LIMITS.maxPixels) {
+      release(); run.pub.state = 'failed'; this.pushJob(room);
+      this.log(room, 'warn', 'planner proposed a spec outside LIMITS; job rejected');
+      return { ok: false, error: 'planning failed' };
+    }
     let rects = partition(plan.spec);
     if (rects.length > LIMITS.maxTilesPerJob) {
       release(); run.pub.state = 'failed'; this.pushJob(room);
@@ -318,7 +337,8 @@ export class Orchestrator {
       if (worst > budgetUnits && plan.planner === 'llm' && this.planner.reduceSpec) {
         this.log(room, 'think', `budget insufficient (worst-case ${formatUnits(worst)} > ${formatUnits(budgetUnits)} tSWARM): asking the LLM planner for a cheaper spec (1 call)`);
         const red = await this.planner.reduceSpec({ prompt, budget, workers: eligibleWorkers }, plan.spec, formatUnits(worst));
-        const r2 = red ? partition(red) : null;
+        const redOk = !!red && MandelbrotSpecSchema.safeParse(red).success && red.width * red.height <= LIMITS.maxPixels;
+        const r2 = redOk ? partition(red!) : null;
         if (red && r2 && r2.length <= LIMITS.maxTilesPerJob) {
           const w2 = worstCaseCost(red, r2, [maxPrice]); // same deterministic check
           if (w2 <= budgetUnits) {
@@ -340,7 +360,7 @@ export class Orchestrator {
       this.log(room, 'pay', `escrowing ${formatUnits(budgetUnits)} tSWARM for this job on Tachi Signet…`);
       this.settlement.openJob(jobId, budgetUnits).then(
         (r) => { release(); this.log(room, 'pay', `escrow confirmed on Tachi (${r.txHash.slice(0, 10)}…)`); },
-        (e) => { release(); this.log(room, 'warn', `escrow failed: ${(e as Error).message}`); },
+        (e) => { release(); this.log(room, 'warn', `escrow failed: ${safeErr(e)}`); },
       );
     }
     run.sched = new Scheduler(plan.spec, rects);
@@ -364,6 +384,8 @@ export class Orchestrator {
     job.pub.state = 'cancelled'; job.pub.finishedAt = Date.now();
     this.pushJob(room); this.log(room, 'warn', 'job cancelled by owner');
     for (const w of room.workers.values()) this.pushWorker(room, w);
+    // Escrow was opened at job start: settle verified work and refund the rest, otherwise the budget stays locked on-chain.
+    if (job.sched && this.settlement?.enabled && this.identity?.enabled) void this.settle(room, job);
   }
 
   handleCompletion(room: Room, w: WorkerRec, assignmentId: string, computeMs: number, buf: ArrayBuffer) {
@@ -388,7 +410,7 @@ export class Orchestrator {
         computeMsTotal: Object.values(job.perWorker).reduce((s, x) => s + x.computeMs, 0),
         perWorker: job.perWorker,
       };
-      const settle = this.settlement?.enabled && this.identity?.enabled && job.payees.size > 0;
+      const settle = !!(this.settlement?.enabled && this.identity?.enabled); // even with no payees: finalize refunds the escrow
       if (settle) job.pub.state = 'settling';
       this.pushJob(room);
       this.toAll(room, EV.jobCompleted, job.pub);
