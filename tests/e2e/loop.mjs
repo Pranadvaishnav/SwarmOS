@@ -2,6 +2,7 @@
  * End-to-end loop check. Run from repo root:
  *   node --import tsx tests/e2e/loop.mjs            # Node-client integration test (NOT a browser test)
  *   node --import tsx tests/e2e/loop.mjs --browser  # worker = real headless Edge/Chrome via CDP
+ *   node --import tsx tests/e2e/loop.mjs --url=https://host  # target an existing server instead of starting one
  *   node --import tsx tests/e2e/loop.mjs --browser --browsers=2 --size=1024  # N independent browser contexts (separate profiles)
  * Starts the real server (serving apps/web/dist; run `npm run build -w apps/web` first for --browser).
  */
@@ -14,7 +15,8 @@ import { renderTile } from '@swarmos/compute';
 
 const BROWSER = process.argv.includes('--browser');
 const PORT = 8791;
-const URL_ = `http://localhost:${PORT}`;
+const EXT = process.argv.find((a) => a.startsWith('--url='))?.slice(6).replace(/\/$/, '');
+const URL_ = EXT ?? `http://localhost:${PORT}`;
 const arg = (k, d) => Number(process.argv.find((a) => a.startsWith(`--${k}=`))?.split('=')[1] ?? d);
 const NB = BROWSER ? arg('browsers', 1) : 0;
 const W = arg('size', 512), H = arg('size', 512);
@@ -25,6 +27,7 @@ function cleanup() { for (const p of procs) try { p.kill(); } catch {} }
 const emitAck = (s, ev, ...a) => new Promise((res) => s.emit(ev, ...a, res));
 
 async function startServer() {
+  if (EXT) { if (!(await fetch(URL_ + '/healthz')).ok) fail('external server unhealthy'); console.log('using existing server', URL_); return; }
   const p = spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/index.ts'], { env: { ...process.env, PORT: String(PORT) }, stdio: 'inherit' });
   procs.push(p);
   for (let i = 0; i < 50; i++) { try { if ((await fetch(URL_ + '/healthz')).ok) return; } catch {} await sleep(200); }
