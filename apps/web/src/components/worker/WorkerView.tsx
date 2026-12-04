@@ -153,7 +153,7 @@ export function WorkerView({ roomId }: { roomId: string }) {
       <main className="wmain">
         <div className="intro">
           <h1>Lend your device to an AI agent</h1>
-          <p>{orchestrator ? <>Agent <span className="mono ens">{orchestrator}</span> pays test tokens for verified compute.</> : 'An agent pays test tokens for verified compute.'} Nothing starts until you press Start sharing.</p>
+          <p>{orchestrator ? <>Agent <span className="mono ens">{orchestrator}</span> pays test tokens for verified compute.</> : 'An agent pays test tokens for verified compute.'} {sharing ? 'You can stop anytime.' : 'Nothing starts until you press Start sharing.'}</p>
         </div>
 
         {err && <div className="banner bad" role="alert">Cannot join this swarm: {status.slice(7)}</div>}

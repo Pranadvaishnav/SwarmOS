@@ -4,7 +4,7 @@ import { IdentityBadge } from '../swarm/IdentityBadge';
 
 /** Always-visible summary: your ENS name (from ENS, never self-declared) and what you have earned. */
 export function MeStrip({ me, sharing }: { me: WorkerPublic | null; sharing: boolean }) {
-  if (!me) return null;
+  if (!me || (!sharing && me.identityStatus === 'none')) return null;
   const pending = me.identityStatus === 'issuing' || me.identityStatus === 'resolving';
   const name = me.identity?.ensName;
   return (

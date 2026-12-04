@@ -27,7 +27,7 @@ export function WorkerNode({ w, x, y, compact, recruit, arrival }: { w: WorkerPu
   return (
     <motion.div
       className={'wnode' + (busy ? ' busy' : '') + (w.sharing ? '' : ' idle') + (compact ? ' compact' : '') + (recruit.state === 'recruited' ? ' recruited' : '') + (notRecruited ? ' unrecruited' : '')}
-      style={{ left: x + '%', top: y + '%' }}
+      style={{ left: x + '%', top: y + '%', x: '-50%', y: '-50%' }}
       initial={{ opacity: 0, scale: 0.4 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.6 }}
       transition={{ type: 'spring', stiffness: 260, damping: 20 }}
     >

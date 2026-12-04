@@ -361,3 +361,8 @@ input.num { width: 84px; text-align: right; }
 .more-body { display: flex; flex-direction: column; gap: 14px; padding: 8px 0 4px; }
 .more-body .panel { border-top: 1px dashed var(--line); }
 .panel-more { margin-top: 10px; }
+.more > summary { list-style: none; }
+.more > summary::-webkit-details-marker { display: none; }
+.more > summary::after { content: ''; width: 7px; height: 7px; margin-left: 9px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg) translateY(-2px); transition: transform .15s; }
+.more[open] > summary::after { transform: rotate(-135deg); }
+.arrival .ens { word-break: normal; overflow-wrap: anywhere; }

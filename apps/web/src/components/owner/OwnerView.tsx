@@ -44,8 +44,9 @@ export function OwnerView({ roomId }: { roomId: string }) {
         </div>
         <aside className="col-side">
           <Composer active={active} ready={live} planSummary={r.plan ? `${r.plan.summary} (${r.plan.planner} planner)` : undefined} />
+          {r.payments.length > 0 && <PaymentsPanel payments={r.payments} infra={r.infra} />}
           <JoinPanel roomId={roomId} workerCount={r.workers.length} />
-          <PaymentsPanel payments={r.payments} infra={r.infra} />
+          {r.payments.length === 0 && <PaymentsPanel payments={r.payments} infra={r.infra} />}
           <AgentLog lines={r.log} />
         </aside>
       </main>
