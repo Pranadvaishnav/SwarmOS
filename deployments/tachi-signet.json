@@ -1,0 +1,40 @@
+{
+  "network": "tachi-signet",
+  "rpcUrl": "https://rpc-signet.tachibtc.com",
+  "chainId": "0x54434849",
+  "token": "0x662F52CBE54591bd10a13C5d54E9c27B9EA3a260",
+  "settlement": "0xdbe963B6CE4f8573184c022CB5AC96A39b110404",
+  "owner": "0x12973f478f0c0fd8d098168199b96abe4b4c1a61",
+  "coordinator": "0x12973f478f0c0fd8d098168199b96abe4b4c1a61",
+  "funder": "0x7e6b43280598f78157599adb90307761043b4be1",
+  "minted": "1000000000000000000000",
+  "approved": "200000000000000000000",
+  "deployedAt": "2026-12-04T21:58:24.791Z",
+  "txs": {
+    "deployToken": {
+      "txHash": "08f80cf3a237c8022748edfc3ca7e67e48502c7a25ca32f5648770fe4721d336",
+      "explorerUrl": "https://signet.tachibtcscan.com/tx/08f80cf3a237c8022748edfc3ca7e67e48502c7a25ca32f5648770fe4721d336",
+      "gasUsed": 464332
+    },
+    "deploySettlement": {
+      "txHash": "b67e5861069c8079a08c3921d482a891d3a53437a1965efb5484c74851c02cd4",
+      "explorerUrl": "https://signet.tachibtcscan.com/tx/b67e5861069c8079a08c3921d482a891d3a53437a1965efb5484c74851c02cd4",
+      "gasUsed": 738217
+    },
+    "setCoordinator": {
+      "txHash": "03b0dedbb766335463e790919657b0e3df3f78fe22989e83d147156892c94657",
+      "explorerUrl": "https://signet.tachibtcscan.com/tx/03b0dedbb766335463e790919657b0e3df3f78fe22989e83d147156892c94657",
+      "gasUsed": 47280
+    },
+    "mintToFunder": {
+      "txHash": "61f25cd9c1cb2c10775bcc7555ca22afdae37161146fb224babe298c4e5b9623",
+      "explorerUrl": "https://signet.tachibtcscan.com/tx/61f25cd9c1cb2c10775bcc7555ca22afdae37161146fb224babe298c4e5b9623",
+      "gasUsed": 70466
+    },
+    "funderApprove": {
+      "txHash": "2a3ad2531a2e68e815012c579f06e0a2b9d5cda02c75d18fd928a37467374714",
+      "explorerUrl": "https://signet.tachibtcscan.com/tx/2a3ad2531a2e68e815012c579f06e0a2b9d5cda02c75d18fd928a37467374714",
+      "gasUsed": 46163
+    }
+  }
+}

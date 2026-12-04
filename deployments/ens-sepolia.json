@@ -1,0 +1,28 @@
+{
+  "mintedOrFunded": true,
+  "resolver": "0x6a84EaFf33f39bC98DC931F54B9fe043659F40Aa",
+  "resolverDeployTx": "0xca15e66c595cdae78a6ed00963398b64bdbbb2d553aa3c275de70ec1e80618d3",
+  "commitTx": "0x0ec7a47d15dd252de1c7c61f84bbbc9210186526adcae6db5f27e6115a98fd93",
+  "registerTx": "0xd552fb84f3065e5b95535c620e654b9c275f64bb6d398aab25a4b53f1f7ae16d",
+  "parentName": "swarmos.eth",
+  "owner": "0xe3f3EA5d7E6F20709Aa9C708c66Cb54AF0F9eD49",
+  "network": "sepolia",
+  "registrarCheck": {
+    "ethRegistrar": "0xf633e7FC17e2bbE0D0965D18ec1821dcB754a3d3",
+    "matchesDocs": "https://docs.ens.domains/learn/deployments",
+    "availableBeforeRegister": true,
+    "priceMockUSDC": "8.000021",
+    "durationSeconds": 31536000,
+    "commitReveal": true,
+    "approvalBounded": "price only"
+  },
+  "setupTxs": {
+    "mint": "https://sepolia.etherscan.io/tx/0xb6bd77766c42a462cc7445e591e5b844631c4bec046be76d8a03289c89e7b6d5",
+    "approve": "https://sepolia.etherscan.io/tx/0xa0f4efdd23a68cdf58c4d3d94853b26f284534ef6b74dba1125d8a2713656469"
+  },
+  "seeded": {
+    "orchestrator.swarmos.eth": "https://sepolia.etherscan.io/tx/0x9e15d13ad7fed540ae3c2b19bf7f7f80c496fd367f4fa26d05584a0c352151af",
+    "worker-alpha.swarmos.eth": "https://sepolia.etherscan.io/tx/0xdb512eab161db7720de4792eb92fad039087a1b9133111287ed0e87a2285dfd0",
+    "worker-beta.swarmos.eth": "https://sepolia.etherscan.io/tx/0xe59a1b5b654552b866d065dc7a4909a2498498788ffd5f402936b7c121e8fd4a"
+  }
+}

@@ -7,7 +7,14 @@
 _none yet_
 
 ## Tachi (Bitcoin Signet)
-_none yet_
+- 2026-12-05 Faucet L1 deposits (plain P2TR to our x-only keys): coordinator `aab351eb8ff0c59a0c3fe36e59f4dd14aa9e0b31ad2e099c1b515c06ed6a039e:0` 200,000 sats; funder `8aee90950185689ecc86ed7baa743af018cd3f430983816ff47cc5748cf2457e:0` 100,000 sats. After 1 confirmation `/tachi_depositStatus` = `claimable`; boarded with signed TxDeposit (`packages/tachi/scripts/board.ts`, feeSats 2): VTXOs `b2a456d9...3634` (coord), `e4d85fed...ef2b` (funder); Tachi balances 200000 / 100000.
+- Contracts (EVM msg.sender addrs are SDK-derived, differ from viem addrs): token tSWARM `0x662F52CBE54591bd10a13C5d54E9c27B9EA3a260`, settlement `0xdbe963B6CE4f8573184c022CB5AC96A39b110404`, owner=coordinator `0x12973f478f0c0fd8d098168199b96abe4b4c1a61`, funder `0x7e6b43280598f78157599adb90307761043b4be1`. File: deployments/tachi-signet.json.
+- Deploy txs (all receipts status 1): deployToken https://signet.tachibtcscan.com/tx/08f80cf3a237c8022748edfc3ca7e67e48502c7a25ca32f5648770fe4721d336 ; deploySettlement https://signet.tachibtcscan.com/tx/b67e5861069c8079a08c3921d482a891d3a53437a1965efb5484c74851c02cd4 ; setCoordinator https://signet.tachibtcscan.com/tx/03b0dedbb766335463e790919657b0e3df3f78fe22989e83d147156892c94657 ; mint 1000 tSWARM to funder https://signet.tachibtcscan.com/tx/61f25cd9c1cb2c10775bcc7555ca22afdae37161146fb224babe298c4e5b9623 ; funder approve (bounded 200 tSWARM) https://signet.tachibtcscan.com/tx/2a3ad2531a2e68e815012c579f06e0a2b9d5cda02c75d18fd928a37467374714
+- Smoke (`npx tsx packages/tachi/scripts/smoke.ts`, job `smoke-job-mx9izivh`, recipient fresh `0x7B8ecB322B2acC06D09f9750D9aEcB42171c3aa3`, file deployments/tachi-signet-smoke.json): openJob 100 tSWARM https://signet.tachibtcscan.com/tx/6c3e88afe19579503ca561ce4577e6d6f6585ef08b67f545f886be9bd3b51e48 ; payout 25 tSWARM https://signet.tachibtcscan.com/tx/94eeb41354ce24b21bd9d4d9212aaedede6ea1851a3c3d9e06ba202570c376c3 (recipient balance verified 25) ; finalize https://signet.tachibtcscan.com/tx/a661bb7722308c952ff873f9484f81e10774515db56cfb1257e3631873b6bf5b (funder refunded 75, verified).
+- Rejections: duplicate receipt, over-budget, unauthorized (funder key) = SIMULATED via evmCall (reasons `receipt used`, `over budget`, `not coordinator`). One REAL on-chain duplicate payout reverted, receipt status 0, reason `receipt used`, cost 30 sats: https://signet.tachibtcscan.com/tx/fd8331bf0aa1f1385c87a1d851cbc86835df51df73f2a53d7766b9f7fe5c7d47
+- Explorer check: tx URLs return HTTP 200 but the page is a client-rendered SPA (hash not in HTML); the daemon `/tachi_tx?hash=` returned state `committed` for openJob.
+- Cost (real, from coordinator balance deltas): openJob 135 sats, payout 110, finalize 50 => job cost = 185 + 110*N sats (N=10 payouts: 1,285 sats). Coordinator remaining 198,352 sats => ~150 ten-payout jobs.
+
 
 ### Tachi (local / read-only, not deployment evidence)
 - 2026-12-05 `npm test --workspace packages/tachi`: 6/6 pass on local @ethereumjs/evm (cancun). Re-run by architect.

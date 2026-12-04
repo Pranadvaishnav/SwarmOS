@@ -1,0 +1,50 @@
+{
+  "network": "sepolia",
+  "parent": "swarmos.eth",
+  "worker": "worker-alpha.swarmos.eth",
+  "operator": "0x8531238d6a7E7cB342B3555E8a71A5E93F825fE4",
+  "scopedKey": "swarmos.workloads",
+  "steps": [
+    {
+      "step": "before",
+      "eligible": true,
+      "workloads": [
+        "mandelbrot-v1"
+      ]
+    },
+    {
+      "step": "fund-operator-0.0005-ETH",
+      "tx": "0x3ae40677357918d2b5ccae20199783cff8230a92591bb1cd207cc1447f13183d",
+      "url": "https://sepolia.etherscan.io/tx/0x3ae40677357918d2b5ccae20199783cff8230a92591bb1cd207cc1447f13183d"
+    },
+    {
+      "step": "grant-ROLE_SET_TEXT-scoped-to-swarmos.workloads",
+      "tx": "0xb5f0887550373abf7a488f5ac5c661b510c729a0b77d6772fb745345bda3d94a",
+      "url": "https://sepolia.etherscan.io/tx/0xb5f0887550373abf7a488f5ac5c661b510c729a0b77d6772fb745345bda3d94a",
+      "caveat": "grant is resolver-wide (all names on this resolver), scoped by KEY not by subname"
+    },
+    {
+      "step": "a-operator-blank-workloads",
+      "tx": "0xf8da71dc16c8eca02ae9e375ec201e2ab1ef42509bb40614c18167719d57fd12",
+      "url": "https://sepolia.etherscan.io/tx/0xf8da71dc16c8eca02ae9e375ec201e2ab1ef42509bb40614c18167719d57fd12",
+      "eligible": false,
+      "reason": "workload \"mandelbrot-v1\" not advertised in swarmos.workloads"
+    },
+    {
+      "step": "b-operator-restore-workloads",
+      "tx": "0x124b4f26a02ec3734cf04ff84677fe58179f30cecf599d532532b7313a29ee11",
+      "url": "https://sepolia.etherscan.io/tx/0x124b4f26a02ec3734cf04ff84677fe58179f30cecf599d532532b7313a29ee11",
+      "eligible": true
+    },
+    {
+      "step": "c-operator-setAddress-simulated",
+      "reverted": true,
+      "revert": "Execution reverted for an unknown reason. |  | Raw Call Arguments: |   from:  0x8531238d6a7E7cB342B3555E8a71A5E93F825fE4"
+    },
+    {
+      "step": "payout-unchanged",
+      "payoutAddress": "0xF3d962430582D4def327EC4576cE6dA4d1b85a14",
+      "operatorBalanceETH": "0.000499997210013047"
+    }
+  ]
+}

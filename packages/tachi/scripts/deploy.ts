@@ -28,13 +28,14 @@ const c = await coord.call(settlement, encodeFunctionData({ abi: swarmSettlement
 rec("setCoordinator", c.hash, c.receipt.gas_used);
 
 const MINT = 1000n * 10n ** 18n;
+const APPROVE = 200n * 10n ** 18n; // bounded allowance, never unlimited
 const m = await coord.call(token, encodeFunctionData({ abi: swarmTokenAbi, functionName: "mint", args: [funder.address, MINT] }));
 rec("mintToFunder", m.hash, m.receipt.gas_used);
 
-const a = await funder.call(token, encodeFunctionData({ abi: swarmTokenAbi, functionName: "approve", args: [settlement, MINT] }));
+const a = await funder.call(token, encodeFunctionData({ abi: swarmTokenAbi, functionName: "approve", args: [settlement, APPROVE] }));
 rec("funderApprove", a.hash, a.receipt.gas_used);
 
-const dep = { network: "tachi-signet", rpcUrl: RPC_URL, chainId: "0x54434849", token, settlement, owner: coord.address, coordinator: coord.address, funder: funder.address, minted: MINT.toString(), deployedAt: new Date().toISOString(), txs };
+const dep = { network: "tachi-signet", rpcUrl: RPC_URL, chainId: "0x54434849", token, settlement, owner: coord.address, coordinator: coord.address, funder: funder.address, minted: MINT.toString(), approved: APPROVE.toString(), deployedAt: new Date().toISOString(), txs };
 fs.mkdirSync(path.join(ROOT, "deployments"), { recursive: true });
 fs.writeFileSync(path.join(ROOT, "deployments/tachi-signet.json"), JSON.stringify(dep, null, 2) + "\n");
 console.log("wrote deployments/tachi-signet.json", { token, settlement });

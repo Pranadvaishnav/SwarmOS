@@ -1,0 +1,59 @@
+{
+  "jobId": "smoke-job-mx9izivh",
+  "recipient": "0x7B8ecB322B2acC06D09f9750D9aEcB42171c3aa3",
+  "steps": {
+    "openJob": {
+      "txHash": "6c3e88afe19579503ca561ce4577e6d6f6585ef08b67f545f886be9bd3b51e48",
+      "explorerUrl": "https://signet.tachibtcscan.com/tx/6c3e88afe19579503ca561ce4577e6d6f6585ef08b67f545f886be9bd3b51e48",
+      "status": "confirmed",
+      "gasUsed": 134288,
+      "receiptStatus": 1,
+      "coordinatorSatsSpent": 135
+    },
+    "payout": {
+      "txHash": "94eeb41354ce24b21bd9d4d9212aaedede6ea1851a3c3d9e06ba202570c376c3",
+      "explorerUrl": "https://signet.tachibtcscan.com/tx/94eeb41354ce24b21bd9d4d9212aaedede6ea1851a3c3d9e06ba202570c376c3",
+      "status": "confirmed",
+      "gasUsed": 109706,
+      "receiptStatus": 1,
+      "coordinatorSatsSpent": 110
+    },
+    "finalizeJob": {
+      "txHash": "a661bb7722308c952ff873f9484f81e10774515db56cfb1257e3631873b6bf5b",
+      "explorerUrl": "https://signet.tachibtcscan.com/tx/a661bb7722308c952ff873f9484f81e10774515db56cfb1257e3631873b6bf5b",
+      "status": "confirmed",
+      "gasUsed": 49124,
+      "receiptStatus": 1,
+      "coordinatorSatsSpent": 50
+    }
+  },
+  "rejections": {
+    "duplicate": {
+      "mode": "simulated",
+      "reason": "receipt used"
+    },
+    "overBudget": {
+      "mode": "simulated",
+      "reason": "over budget"
+    },
+    "unauthorizedFunderKey": {
+      "mode": "simulated",
+      "reason": "not coordinator"
+    },
+    "duplicateOnChain": {
+      "txHash": "fd8331bf0aa1f1385c87a1d851cbc86835df51df73f2a53d7766b9f7fe5c7d47",
+      "explorerUrl": "https://signet.tachibtcscan.com/tx/fd8331bf0aa1f1385c87a1d851cbc86835df51df73f2a53d7766b9f7fe5c7d47",
+      "receiptStatus": 0,
+      "reason": "tx reverted: receipt used",
+      "gasUsed": 29762,
+      "coordinatorSatsSpent": 30
+    }
+  },
+  "perJobCostSats": {
+    "openJob": 135,
+    "payout": 110,
+    "finalizeJob": 50,
+    "formula": "open + N*payout + finalize"
+  },
+  "coordinatorSatsRemaining": 198352
+}

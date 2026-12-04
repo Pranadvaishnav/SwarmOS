@@ -14,15 +14,19 @@
 - `evmCall` simulation works unauthenticated and without funds. Real signet simulation of our bytecode: SwarmToken deploy 464,332 gas; SwarmSettlement deploy 738,217 gas (both < 1M cap, status 1). Gas limit = sim*1.3+30k, capped 1M. At 1 millisat/gas, 1M gas reserves 1000 sats.
 - `sendEvmTx` returns after CheckTx only; we poll `getEvmReceipt` (rejects until applied) and require `status === 1`.
 
-## Funding (BLOCKED on a human as of this run)
-- Both wallets had 0 sats, 0 VTXOs, nonce 0 (checked via `npx tsx packages/tachi/scripts/balance.ts`).
-- `https://faucet.tachibtc.com/signet` sits behind a Cloudflare managed challenge ("Just a moment..."), so it cannot be driven programmatically; a human must open it in a browser. No faucet API or address format is documented in docs.tachibtc.com (evm, tutorial) or the SDK README. UNVERIFIED: which address form the faucet form accepts; the tb1p address above is the natural candidate (it resolves to the right pubkey on the RPC).
-- The documented non-faucet route is a real signet BTC deposit into a Taurus vault (docs tutorial, `@tachibtc/taurus-vault-core` `depositToVault`). Not used.
-- Needed: roughly 3,000-5,000 sats for the coordinator (2 deploys + 3 calls, ~1,000 sats reserved per tx at most, unused returns) and ~1,000-2,000 for the funder (one `approve`).
+## Funding model (VERIFIED on signet, 2026-12-05)
+- Faucet (human, Cloudflare-gated) paid ON-CHAIN signet BTC to a plain P2TR output whose key is our untweaked x-only pubkey (the tb1p address is bech32m of the x-only key; tx aab351eb...039e, output script `5120<xonly>`). Tachi does not auto-credit it.
+- `GET /tachi_depositStatus?txid=&vout=` (not in SDK 0.3.0; listed as `getDepositStatus` in docs API reference) returned `l1_mempool` -> `claimable` (min_confirmations 1, observed at 3 confs).
+- Boarding = signed TxDeposit envelope: `buildTachiTxDeposit({userXOnly, amountSats, nonce:0n, feeSats})` -> `signTachiTx` -> `broadcastTachiTx(url=/tachi_txBroadcastSync)` -> `waitForVtxoCommit(vtxoIdFromDeposit(tx,0))` (`@tachibtc/taurus-vault-core`). The signer is `{publicKey: xonly, signSchnorr}` with our raw key, so no BIP-86 tweak or vault is needed.
+- GOTCHA: default feeSats 0 is rejected (`fee below minimum`, code 8); feeSats 2 worked and the VTXO was credited at the full amount (200000 / 100000). Sign once and never re-sign on retry (deposits are not idempotent).
+- After boarding `depositStatus` still read `claimed:false` (cosmetic/unexplained). Do not run board.ts twice: it would mint a second deposit for the same outpoint.
+- Signet block time observed ~1h wait for first confirmation of a 1.3 sat/vB tx; plan for it.
+- Script: `packages/tachi/scripts/board.ts`. Evidence and tx links: docs/EVIDENCE.md.
+- Per-tx gas VTXO cost (real): openJob 135 sats, payout 110, finalizeJob 50, reverted duplicate 30; job = 185 + 110*N sats.
 
 ## Contracts and adapter
 - `contracts/SwarmToken.sol`, `contracts/SwarmSettlement.sol`; compiled by `packages/tachi/scripts/compile.ts` (solc 0.8.28, evmVersion cancun, optimizer 200) to `contracts/out/` (gitignored) and `packages/tachi/src/abi.ts`.
 - Local tests (`npm test --workspace packages/tachi`, @ethereumjs/evm cancun): valid payout, duplicate receipt, over budget (and exact-budget ok), unauthorized caller (openJob/payout/finalize/setCoordinator), zero recipient/amount, payout after finalize, refund on finalize, unapproved funder, gas < 150k for openJob. These run on a local EVM, not on Tachi.
 - Run order once funded: `npx tsx packages/tachi/scripts/deploy.ts` then `npx tsx packages/tachi/scripts/smoke.ts` (writes `deployments/tachi-signet.json`, `deployments/tachi-signet-smoke.json`).
-- Duplicate-payout rejection in smoke is SIMULATED (evmCall plus client pre-simulation throwing `SettlementError('rejected')`); nothing reverts on-chain because failed txs still cost gas.
+- Smoke duplicate/over-budget/unauthorized rejections are SIMULATED, plus one real on-chain revert (see EVIDENCE.md). Older note: duplicate rejection was SIMULATED (evmCall plus client pre-simulation throwing `SettlementError('rejected')`); nothing reverts on-chain because failed txs still cost gas.
 - Failed on-chain txs still spend inputs, gas and nonce; always check receipt status.

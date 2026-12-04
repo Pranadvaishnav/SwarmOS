@@ -87,11 +87,14 @@ export function createTachiSender(o: SenderOptions) {
     }
   }
 
-  async function send(kind: "deploy" | "call", to: string | undefined, data: string, gasHint?: bigint) {
+  async function send(kind: "deploy" | "call", to: string | undefined, data: string, gasHint?: bigint, skipSim = false) {
     return enqueue(async () => {
-      const sim = await client.evmCall({ from, to, data, gas: Number(MAX_GAS_PER_EVM_CALL) });
-      if (sim.status !== 1) throw new SettlementError("rejected", `simulation reverted: ${revertReason(sim)}`);
-      let gasLimit = (BigInt(sim.gas_used) * 13n) / 10n + 30_000n;
+      let gasLimit = 0n;
+      if (!skipSim) {
+        const sim = await client.evmCall({ from, to, data, gas: Number(MAX_GAS_PER_EVM_CALL) });
+        if (sim.status !== 1) throw new SettlementError("rejected", `simulation reverted: ${revertReason(sim)}`);
+        gasLimit = (BigInt(sim.gas_used) * 13n) / 10n + 30_000n;
+      }
       if (gasHint && gasHint > gasLimit) gasLimit = gasHint;
       if (gasLimit > MAX_GAS_PER_EVM_CALL) gasLimit = MAX_GAS_PER_EVM_CALL;
       const gasPrice = 1n;
@@ -115,6 +118,8 @@ export function createTachiSender(o: SenderOptions) {
     client, pubKey, address: from,
     deploy: (initCode: string) => send("deploy", undefined, initCode),
     call: (to: string, data: string) => send("call", to, data),
+    /** TEST ONLY: send a call without pre-simulation so a revert lands on-chain (costs gas). */
+    callUnchecked: (to: string, data: string, gas = 100_000n) => send("call", to, data, gas, true),
     /** Read-only call. Throws on revert. */
     async read(to: string, data: string): Promise<string> {
       const r = await client.evmCall({ from, to, data });
