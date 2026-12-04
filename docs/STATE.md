@@ -1,18 +1,25 @@
 # STATE (source of truth — replace, don't append)
 
-Milestone: Phase 0 — technical validation
+Updated 2026-12-05 ~03:30 IST. Deadline: see BLOCKERS #1.
 
-| Area | Implemented | Tested | Live verified |
-|---|---|---|---|
-| Shared protocol (packages/shared) | yes | typecheck pending | n/a |
-| Mandelbrot kernel (packages/compute) | yes | 5 unit tests pass | n/a |
-| Tachi settlement | contracts + SDK adapter + scripts | 6/6 local EVM tests (re-run by architect); deploy simulated via evmCall on signet | NO — wallets unfunded |
-| ENS identity | in progress (agent) | no | no |
-| Server/web loop | rooms, scheduler, deterministic planner, owner+worker UI, Web Worker pool | 11 scheduler tests; browser-worker e2e PASS | local only; owner UI not browser-tested |
+| Milestone | Status | Evidence |
+|---|---|---|
+| A. 2 independent browser contexts compute via Web Workers | **PASS locally** (2 headless Edge profiles, 64/64 tiles, byte-identical) | EVIDENCE.md; physical 2-device test pending |
+| B. ENS registration + records + independent resolution | code + 19 tests; live read-only works; **blocked on Sepolia ETH** | packages/ens/scripts/* ready |
+| C. Tachi deploy + state-changing tx | code + 6 local EVM tests; signet deploy simulated; **blocked on signet sats** | packages/tachi/scripts/* ready |
+| D. ENS-verified recruitment → compute → Tachi payout | **wired in server** (identity gating, budget check, escrow, per-worker payout, finalize); untested live | apps/server/src/{identity,settlement,pricing,orchestrator}.ts |
 
-Dev wallets (test only, keys in .env):
-- SEPOLIA_DEPLOYER 0xe3f3EA5d7E6F20709Aa9C708c66Cb54AF0F9eD49
-- TACHI_COORDINATOR 0x7F563600345cf97A1c12152EaD24528f8364c89c
-- TACHI_DEMO_FUNDER 0xb80B2E3e85AC926A53bf0460f0bfF3ec27d000E0
+Components:
+- Planner: Gemini `gemini-3.1-flash-lite` LIVE-verified (1.8 s, injection-resistant); Anthropic optional; deterministic fallback.
+- Security: adversarial suite 121 PASS / 0 FAIL (tests/security/REPORT.md).
+- Worker wallet: browser-generated Tachi test key (apps/web/src/wallet.ts); address sent as payoutAddress; published to ENS by issuer.
+- Frontend: polished owner (orb, swarm, canvas above fold, infra chips, payments) + worker (consent, arrival card, identity, wallet, earnings); screenshots in docs/screenshots. Payment/ENS-issuing states not yet seen live.
+- Deploy: Dockerfile + railway.json (single replica, /healthz); docker image builds + serves SPA, API, Socket.IO locally (verified). Railway WS support verified from docs.
 
-Next: land the three Phase 0 proofs.
+Run: `npm run dev -w apps/server` + `npm run dev -w apps/web`; prod: `npm run build -w apps/web && npm start -w apps/server`.
+Tests: `npm test`; e2e `node --import tsx tests/e2e/loop.mjs --browser --browsers=2 --size=1024`.
+
+Next actions (in order):
+1. When Sepolia ETH lands (cd packages/ens): `npx tsx scripts/register-parent.ts --label swarmos` → `npx tsx scripts/seed.ts --worker1 <addr> --worker2 <addr> [--orchestrator <addr>]` → set ENS_PARENT_NAME / ORCHESTRATOR_NAME in .env → `npx tsx scripts/resolve.ts worker-alpha.swarmos.eth` → `npx tsx scripts/permission-demo.ts worker-alpha.swarmos.eth` (scoped ROLE_SET_TEXT on swarmos.workloads; caveat: resolver-wide per key).
+2. When signet sats land: `npx tsx packages/tachi/scripts/balance.ts` → deploy.ts → smoke.ts.
+3. Live D run with 2 browsers; then Railway deploy; physical phone test.
