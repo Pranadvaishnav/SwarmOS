@@ -12,6 +12,15 @@ export interface JobRun {
   budget: bigint;
   spent: bigint;
   /** Payout snapshot per worker, taken from ENS at first accepted tile; never redirected later. */
+  /** Workers the plan recruited (only these receive tiles) and their relative weights. Replans may change both; never spec/budget. */
+  recruited: Set<string>;
+  weights: Map<string, number>;
+  /** Eligible workers already considered by the latest plan (join detection). */
+  known: Set<string>;
+  replans: number;
+  lastReplanAt: number;
+  replanTimer?: ReturnType<typeof setTimeout>;
+  replanning?: boolean;
   payees: Map<string, { workerId: string; ensName: string; recipient: `0x${string}`; pricePerGI: bigint; amount: bigint }>;
 }
 export interface WorkerRec { pub: WorkerPublic; socketId: string | null; sessionToken: string; lastSeen: number }

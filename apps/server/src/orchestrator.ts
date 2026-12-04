@@ -10,11 +10,15 @@ import { Scheduler, type Assignment, type Revoked, type CompleteResult } from '.
 import type { Room, RoomManager, WorkerRec, JobRun } from './rooms';
 import type { Planner } from './planner';
 
+export interface OrchestratorOpts { replanDebounceMs?: number; maxReplans?: number; now?: () => number }
+const REPLAN_MIN_REMAINING = 0.2;
+
 export class Orchestrator {
   constructor(
     private io: Server, private rooms: RoomManager, private planner: Planner,
-    private identity?: IdentityService, private settlement?: SettlementService,
+    private identity?: IdentityService, private settlement?: SettlementService, private opts: OrchestratorOpts = {},
   ) {}
+  private now() { return (this.opts.now ?? Date.now)(); }
 
   /** Max per-job budget for the public demo (whole tSWARM). Deterministic; the LLM cannot raise it. */
   private readonly maxBudget = Math.min(Number(process.env.DEMO_MAX_BUDGET ?? LIMITS.maxBudgetUnits), LIMITS.maxBudgetUnits);
@@ -31,10 +35,98 @@ export class Orchestrator {
   }
   private schedView(room: Room, w: WorkerRec) {
     const maxPrice = (room.job as (JobRun & { maxPrice?: bigint }) | null)?.maxPrice;
+    const job = room.job;
+    const id = w.pub.workerId;
+    const sharing = w.pub.sharing && this.eligible(w.pub, maxPrice);
+    let maxShare: number | undefined;
+    const wt = job?.weights.get(id);
+    if (job && wt !== undefined && job.pub.totalTiles > 0) {
+      // Weights are renormalised over recruited workers that are present now, so survivors can absorb a leaver's share.
+      let sum = 0;
+      for (const [wid, x] of job.weights) { const o = room.workers.get(wid); if (o && job.recruited.has(wid) && o.pub.sharing && this.eligible(o.pub, maxPrice)) sum += x; }
+      const share = sum > 0 ? wt / sum : 1;
+      maxShare = Math.ceil(share * job.pub.totalTiles * 1.5) + w.pub.capabilities.maxConcurrent;
+    }
     return {
-      workerId: w.pub.workerId, sharing: w.pub.sharing && this.eligible(w.pub, maxPrice),
+      workerId: id, sharing, recruited: job ? job.recruited.has(id) : true, maxShare,
       maxConcurrent: w.pub.capabilities.maxConcurrent, bench: w.pub.capabilities.benchItersPerMs,
     };
+  }
+  private maxPriceOf(room: Room) { return (room.job as (JobRun & { maxPrice?: bigint }) | null)?.maxPrice; }
+  private eligibleNow(room: Room) {
+    const mp = this.maxPriceOf(room);
+    return [...room.workers.values()].filter((w) => w.pub.sharing && this.eligible(w.pub, mp));
+  }
+  private refreshSched(room: Room) {
+    const sched = room.job?.sched;
+    if (!sched) return;
+    for (const w of room.workers.values()) this.announceRevoked(room, sched.upsertWorker(this.schedView(room, w)));
+  }
+  /** Safety net: if no recruited worker is present and eligible, recruit every eligible worker (deterministic). */
+  private ensureRecruited(room: Room) {
+    const job = room.job;
+    if (!job || job.pub.state !== 'running') return;
+    const el = this.eligibleNow(room);
+    if (el.length === 0 || el.some((w) => job.recruited.has(w.pub.workerId))) return;
+    const total = el.reduce((s, w) => s + Math.max(w.pub.capabilities.benchItersPerMs, 1), 0);
+    for (const w of el) { job.recruited.add(w.pub.workerId); job.weights.set(w.pub.workerId, Math.max(w.pub.capabilities.benchItersPerMs, 1) / total); job.known.add(w.pub.workerId); }
+    this.log(room, 'plan', `[deterministic safety net] no recruited worker available; recruited all ${el.length} eligible worker(s): ${el.map((w) => w.pub.identity?.ensName ?? w.pub.label).join(', ')}`);
+  }
+  private applyAllocations(room: Room, job: JobRun, plan: JobPlan) {
+    const el = new Map(this.eligibleNow(room).map((w) => [w.pub.workerId, w]));
+    job.recruited = new Set(); job.weights = new Map();
+    for (const a of plan.allocations) if (el.has(a.workerId) && a.weight > 0) { job.recruited.add(a.workerId); job.weights.set(a.workerId, a.weight); }
+    job.known = new Set(el.keys());
+  }
+  private logAllocations(room: Room, plan: JobPlan) {
+    const tag = plan.planner === 'llm' ? `llm${plan.model ? ' ' + plan.model : ''}` : 'deterministic rule';
+    this.log(room, 'plan', `strategy ${plan.strategy} [${tag}]`);
+    for (const a of plan.allocations) {
+      const w = room.workers.get(a.workerId);
+      const price = w?.pub.identity?.price ? formatUnits(parsePrice(w.pub.identity.price) ?? 0n) : 'n/a';
+      const bench = w ? Math.round(w.pub.capabilities.benchItersPerMs) : 0;
+      this.log(room, 'plan', `recruited ${a.ensName} (${bench} iters/ms, ${price} tSWARM/GI, ${(a.weight * 100).toFixed(0)}%) [${plan.planner}]: ${a.rationale.slice(0, 120)}`);
+    }
+  }
+
+  /** Replan only on meaningful change; debounced and capped. Never changes spec, budget or recipients. */
+  private maybeReplan(room: Room, reason: string) {
+    const job = room.job;
+    if (!job || job.pub.state !== 'running') return;
+    if (job.replans >= (this.opts.maxReplans ?? 3)) return;
+    const wait = job.lastReplanAt + (this.opts.replanDebounceMs ?? 8000) - this.now();
+    if (wait > 0) {
+      if (!job.replanTimer) {
+        job.replanTimer = setTimeout(() => { job.replanTimer = undefined; this.maybeReplan(room, reason + ' (debounced)'); }, wait);
+        job.replanTimer.unref?.();
+      }
+      return;
+    }
+    void this.doReplan(room, job, reason);
+  }
+  async doReplan(room: Room, job: JobRun, reason: string) {
+    if (job.replanning || room.job !== job || job.pub.state !== 'running' || !job.pub.plan) return;
+    job.replanning = true; job.replans++; job.lastReplanAt = this.now();
+    try {
+      const el = this.eligibleNow(room).map((w) => w.pub);
+      const remaining = job.pub.totalTiles - job.pub.acceptedTiles;
+      this.log(room, 'think', `replanning (${job.replans}/${this.opts.maxReplans ?? 3}): ${reason}; ${remaining}/${job.pub.totalTiles} tiles left`);
+      const input = { prompt: job.pub.prompt, budget: Number(formatUnits(job.budget - job.spent, 6)), workers: el, remainingTiles: remaining, totalTiles: job.pub.totalTiles };
+      const np = this.planner.replan ? await this.planner.replan(input, reason) : await this.planner.plan(input);
+      if (room.job !== job || job.pub.state !== 'running') return;
+      // Only recruitment (allocations/strategy/summary) may change; spec and budget are pinned.
+      const plan: JobPlan = { ...job.pub.plan, allocations: np.allocations, strategy: np.strategy, summary: np.summary, planner: np.planner, model: np.model };
+      job.pub.plan = plan;
+      this.applyAllocations(room, job, plan);
+      if (job.recruited.size === 0) this.ensureRecruited(room);
+      this.logAllocations(room, plan);
+    } catch (e) {
+      this.log(room, 'warn', `replan failed: ${(e as Error).message}; keeping current recruitment`);
+      this.ensureRecruited(room);
+    } finally { job.replanning = false; }
+    this.refreshSched(room);
+    this.pushJob(room);
+    this.pump(room);
   }
 
   /** Resolve (or issue, then resolve) a worker's ENS identity. Never blocks the socket handler. */
@@ -79,10 +171,20 @@ export class Orchestrator {
 
   /** Sync a worker's scheduler entry from its public record, then dispatch any work. */
   syncWorker(room: Room, w: WorkerRec) {
-    const sched = room.job?.sched;
-    if (sched) {
-      const revoked = sched.upsertWorker(this.schedView(room, w));
-      this.announceRevoked(room, revoked);
+    const job = room.job;
+    if (job?.sched) {
+      if (job.pub.state === 'running') {
+        const id = w.pub.workerId;
+        const nowEl = w.pub.sharing && this.eligible(w.pub, this.maxPriceOf(room));
+        if (nowEl && !job.known.has(id)) {
+          job.known.add(id);
+          this.ensureRecruited(room);
+          this.maybeReplan(room, `${w.pub.identity?.ensName ?? w.pub.label} joined/started sharing`);
+        } else if (!nowEl && job.known.delete(id) && job.recruited.has(id)) {
+          if ((job.pub.totalTiles - job.pub.acceptedTiles) / Math.max(job.pub.totalTiles, 1) >= REPLAN_MIN_REMAINING) this.maybeReplan(room, `${w.pub.label} stopped sharing`);
+        }
+      }
+      this.refreshSched(room);
     }
     this.pushWorker(room, w);
     this.pump(room);
@@ -91,10 +193,18 @@ export class Orchestrator {
   workerLeft(room: Room, w: WorkerRec) {
     const sched = room.job?.sched;
     const revoked = sched ? sched.removeWorker(w.pub.workerId) : [];
+    const job = room.job;
+    const wasRecruited = !!job && job.recruited.has(w.pub.workerId);
+    job?.known.delete(w.pub.workerId);
     this.rooms.dropWorker(room, w.pub.workerId);
     this.toAll(room, EV.workerLeft, { workerId: w.pub.workerId });
     this.log(room, 'warn', `worker ${w.pub.label} disconnected`);
     this.announceRevoked(room, revoked);
+    if (job && job.pub.state === 'running' && wasRecruited) {
+      this.ensureRecruited(room);
+      this.refreshSched(room);
+      if ((job.pub.totalTiles - job.pub.acceptedTiles) / Math.max(job.pub.totalTiles, 1) >= REPLAN_MIN_REMAINING) this.maybeReplan(room, `recruited worker ${w.pub.label} left`);
+    }
     this.pump(room);
   }
 
@@ -153,6 +263,7 @@ export class Orchestrator {
     const run: JobRun = {
       pub: { jobId, state: 'planning', prompt, plan: null, totalTiles: 0, acceptedTiles: 0, spent: '0', createdAt: Date.now() },
       sched: null, tiles: new Map(), perWorker: {}, budget: budgetUnits, spent: 0n, payees: new Map(),
+      recruited: new Set(), weights: new Map(), known: new Set(), replans: 0, lastReplanAt: 0,
     };
     room.job = run;
     this.toAll(room, EV.jobUpdated, run.pub);
@@ -179,7 +290,7 @@ export class Orchestrator {
       return { ok: false, error: 'planning failed' };
     }
     plan = { ...plan, budget: budgetUnits.toString() }; // protocol: base units; LLM never sets money
-    const rects = partition(plan.spec);
+    let rects = partition(plan.spec);
     if (rects.length > LIMITS.maxTilesPerJob) {
       run.pub.state = 'failed'; this.pushJob(room);
       return { ok: false, error: 'too many tiles' };
@@ -189,7 +300,20 @@ export class Orchestrator {
       const prices = eligibleWorkers.map((w) => parsePrice(w.identity?.price)).filter((p): p is bigint => p !== null);
       const fallback = parsePrice(this.identity.defaultPrice) ?? 0n;
       const maxPrice = prices.length ? prices.reduce((m, p) => (p > m ? p : m), fallback) : fallback;
-      const worst = worstCaseCost(plan.spec, rects, [maxPrice]);
+      let worst = worstCaseCost(plan.spec, rects, [maxPrice]);
+      if (worst > budgetUnits && plan.planner === 'llm' && this.planner.reduceSpec) {
+        this.log(room, 'think', `budget insufficient (worst-case ${formatUnits(worst)} > ${formatUnits(budgetUnits)} tSWARM): asking the LLM planner for a cheaper spec (1 call)`);
+        const red = await this.planner.reduceSpec({ prompt, budget, workers: eligibleWorkers }, plan.spec, formatUnits(worst));
+        const r2 = red ? partition(red) : null;
+        if (red && r2 && r2.length <= LIMITS.maxTilesPerJob) {
+          const w2 = worstCaseCost(red, r2, [maxPrice]); // same deterministic check
+          if (w2 <= budgetUnits) {
+            this.log(room, 'think', `reduced spec accepted: ${red.width}x${red.height}, ${red.maxIter} iters, worst-case ${formatUnits(w2)} tSWARM`);
+            plan = { ...plan, spec: red, summary: `${plan.summary} [reduced to fit budget: ${red.width}x${red.height}, ${red.maxIter} iters]`.slice(0, 260) };
+            rects = r2; worst = w2;
+          } else this.log(room, 'warn', `reduced spec still too expensive (${formatUnits(w2)} tSWARM)`);
+        } else this.log(room, 'warn', 'planner proposed no usable reduced spec');
+      }
       if (worst > budgetUnits) {
         run.pub.state = 'failed'; this.pushJob(room);
         this.log(room, 'warn', `insufficient budget: worst-case cost ${formatUnits(worst)} tSWARM > budget ${formatUnits(budgetUnits)} tSWARM`);
@@ -210,6 +334,9 @@ export class Orchestrator {
     this.log(room, 'plan', `${plan.planner} planner: ${plan.summary} -> ${rects.length} tiles`);
     this.toAll(room, EV.jobPlanned, plan);
     this.pushJob(room);
+    this.applyAllocations(room, run, plan);
+    this.ensureRecruited(room);
+    this.logAllocations(room, plan);
     for (const w of room.workers.values()) run.sched.upsertWorker(this.schedView(room, w));
     this.pump(room);
     return { ok: true };
@@ -219,6 +346,7 @@ export class Orchestrator {
     const job = room.job;
     if (!job || (job.pub.state !== 'running' && job.pub.state !== 'planning')) return;
     job.sched?.cancel();
+    if (job.replanTimer) { clearTimeout(job.replanTimer); job.replanTimer = undefined; }
     job.pub.state = 'cancelled'; job.pub.finishedAt = Date.now();
     this.pushJob(room); this.log(room, 'warn', 'job cancelled by owner');
     for (const w of room.workers.values()) this.pushWorker(room, w);

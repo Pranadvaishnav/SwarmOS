@@ -14,6 +14,7 @@ import { Orchestrator } from './orchestrator';
 import { createPlanner, LlmPlanner } from './planner';
 import { IdentityService } from './identity';
 import { SettlementService } from './settlement';
+import { Journal } from './journal';
 import { TokenBucket } from './ratelimit';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -42,7 +43,13 @@ const io = new Server(server, { maxHttpBufferSize: 2 * 1024 * 1024, cors: { orig
 const rooms = new RoomManager();
 const planner = createPlanner();
 const identity = new IdentityService();
-const settlement = new SettlementService(repoRoot);
+const settlement = new SettlementService(repoRoot, new Journal());
+if (settlement.enabled) {
+  settlement.recoverJournal((k, t) => console.log(`[journal:${k}]`, t)).then(
+    (r) => { if (r.confirmed + r.failed) console.log('[journal] recovery', JSON.stringify(r)); },
+    (e) => console.warn('[journal] recovery failed:', (e as Error).message),
+  );
+}
 rooms.infra = () => ({
   ens: identity.publicInfo(true),
   settlement: { ...settlement.publicInfo(), network: 'tachi-signet' as const },

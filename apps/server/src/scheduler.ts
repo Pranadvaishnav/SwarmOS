@@ -9,7 +9,8 @@ import { spotCheck } from '@swarmos/compute';
 
 export const SPOT_CHECK_SAMPLES = 24;
 
-export interface SchedWorker { workerId: string; sharing: boolean; maxConcurrent: number; bench: number }
+/** recruited (default true) + maxShare (default unlimited): plan-derived gating; tiles assigned or accepted count toward the share. */
+export interface SchedWorker { workerId: string; sharing: boolean; maxConcurrent: number; bench: number; recruited?: boolean; maxShare?: number }
 export interface Task {
   taskId: string; rect: TileRect; state: TaskState;
   assignmentId?: string; workerId?: string; deadline?: number;
@@ -86,6 +87,8 @@ export class Scheduler {
   pump(): Assignment[] {
     const load = new Map<string, number>();
     for (const w of this.workers.values()) load.set(w.workerId, this.activeFor(w.workerId));
+    const taken = new Map<string, number>();
+    for (const t of this.tasks.values()) if (t.workerId && (t.state === 'assigned' || t.state === 'accepted')) taken.set(t.workerId, (taken.get(t.workerId) ?? 0) + 1);
     const out: Assignment[] = [];
     for (const t of this.tasks.values()) {
       if (t.state !== 'pending') continue;
@@ -93,6 +96,7 @@ export class Scheduler {
       for (const w of this.workers.values()) {
         const l = load.get(w.workerId)!;
         if (!w.sharing || l >= w.maxConcurrent || t.failedWorkers.has(w.workerId)) continue;
+        if (w.recruited === false || (taken.get(w.workerId) ?? 0) >= (w.maxShare ?? Infinity)) continue;
         const score = Math.max(w.bench, 1) / (l + 1);
         if (score > bestScore) { best = w; bestScore = score; }
       }
@@ -101,6 +105,7 @@ export class Scheduler {
       t.state = 'assigned'; t.assignmentId = assignmentId; t.workerId = best.workerId; t.deadline = this.now() + this.timeoutMs;
       this.assignments.set(assignmentId, { taskId: t.taskId, workerId: best.workerId, status: 'active' });
       load.set(best.workerId, load.get(best.workerId)! + 1);
+      taken.set(best.workerId, (taken.get(best.workerId) ?? 0) + 1);
       out.push({ taskId: t.taskId, assignmentId, workerId: best.workerId, rect: t.rect, deadline: t.deadline });
     }
     return out;

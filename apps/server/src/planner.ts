@@ -5,9 +5,15 @@ import { AnthropicProvider, DEFAULT_ANTHROPIC_MODEL } from './llm/anthropic';
 import { SYSTEM_PROMPT, PLAN_SCHEMA, buildUserMessage } from './llm/plannerPrompt';
 import type { JobPlan, MandelbrotSpec, Palette, PlannedAllocation, WorkerPublic } from '@swarmos/shared';
 
-export interface PlanInput { prompt: string; budget: number; workers: WorkerPublic[] }
+export interface PlanInput { prompt: string; budget: number; workers: WorkerPublic[]; remainingTiles?: number; totalTiles?: number }
 /** Swap in an LLM planner later: its output must still pass validateSpec(). */
-export interface Planner { plan(input: PlanInput): Promise<JobPlan> }
+export interface Planner {
+  plan(input: PlanInput): Promise<JobPlan>;
+  /** Re-plan after a meaningful change. Only allocations/strategy are used by the caller; spec/budget are never changed. */
+  replan?(input: PlanInput, reason: string): Promise<JobPlan>;
+  /** LLM path only: propose a cheaper spec when the worst-case cost exceeds the budget. Null = no proposal. */
+  reduceSpec?(input: PlanInput, current: MandelbrotSpec, worstCase: string): Promise<MandelbrotSpec | null>;
+}
 
 const PRESETS: { re: RegExp; name: string; cre: number; cim: number; span: number; iter: number }[] = [
   { re: /seahorse/i, name: 'Seahorse Valley', cre: -0.743643887, cim: 0.131825904, span: 0.01, iter: 1500 },
@@ -58,6 +64,8 @@ export function parsePrompt(prompt: string): { spec: MandelbrotSpec; notes: stri
 }
 
 export class DeterministicPlanner implements Planner {
+  /** Deterministic replan = recruit all eligible, weights by benchmark. */
+  replan(input: PlanInput, _reason: string): Promise<JobPlan> { return this.plan(input); }
   async plan({ prompt, budget, workers }: PlanInput): Promise<JobPlan> {
     const { spec, notes } = parsePrompt(prompt);
     const sharing = workers.filter((w) => w.sharing);
@@ -110,6 +118,15 @@ export class LlmPlanner implements Planner {
   /** Optional: re-plan after a meaningful change (worker lost/joined). Not called per tile. */
   replan(input: PlanInput, reason: string): Promise<JobPlan> { return this.run(input, reason); }
 
+  /** Single LLM call asking for a cheaper spec. Output is sanitised; caller re-runs the deterministic budget check. */
+  async reduceSpec(input: PlanInput, current: MandelbrotSpec, worstCase: string): Promise<MandelbrotSpec | null> {
+    try {
+      const extra = `Budget is insufficient: the current spec (${current.width}x${current.height}, maxIter ${current.maxIter}) costs up to ${worstCase} tSWARM. ` +
+        `Propose a cheaper spec (smaller resolution and/or maxIter, same view) that fits the budget.`;
+      return (await this.callLlm(input, extra)).spec;
+    } catch { return null; }
+  }
+
   private async run(input: PlanInput, extra?: string): Promise<JobPlan> {
     try {
       return await this.callLlm(input, extra);
@@ -120,8 +137,9 @@ export class LlmPlanner implements Planner {
     }
   }
 
-  private async callLlm({ prompt, budget, workers }: PlanInput, extra?: string): Promise<JobPlan> {
+  private async callLlm({ prompt, budget, workers, remainingTiles, totalTiles }: PlanInput, extra0?: string): Promise<JobPlan> {
     const sharing = workers.filter((w) => w.sharing);
+    const extra = [extra0, remainingTiles !== undefined ? `Tiles remaining: ${remainingTiles} of ${totalTiles ?? '?'}` : ''].filter(Boolean).join(' ') || undefined;
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), this.timeoutMs);
     let text: string;

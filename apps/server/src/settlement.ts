@@ -10,6 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { createSettlementClient, SettlementError, type SettlementClient, type TxResult } from '@swarmos/tachi';
 import type { PaymentEvent } from '@swarmos/shared';
 import { formatUnits } from './pricing';
+import type { Journal, JournalEntry } from './journal';
 
 export interface Deployment {
   network: string; token: `0x${string}`; settlement: `0x${string}`; funder: `0x${string}`; coordinator: `0x${string}`;
@@ -24,7 +25,8 @@ export class SettlementService {
   readonly disabledReason: string | null;
   private opened = new Map<string, Promise<TxResult>>();
 
-  constructor(rootDir: string) {
+  constructor(rootDir: string, private journal?: Journal, inject?: { client: SettlementClient; deployment?: Deployment }) {
+    if (inject) { this.client = inject.client; this.deployment = inject.deployment ?? null; this.disabledReason = null; return; }
     const depPath = path.join(rootDir, 'deployments/tachi-signet.json');
     const key = process.env.TACHI_COORDINATOR_PRIVATE_KEY as `0x${string}` | undefined;
     let dep: Deployment | null = null;
@@ -85,14 +87,19 @@ export class SettlementService {
         emit({ ...ev, state: 'failed', error: 'job escrow failed: ' + (openErr as Error).message });
         continue;
       }
+      const receiptId = `${jobId}:${p.workerId}`;
+      const jr: JournalEntry = { jobId, receiptId, workerId: p.workerId, ensName: p.ensName, recipient: p.recipient, amount: p.amount.toString(), budget: budget.toString(), state: 'intent' };
+      this.journal?.append(jr); // intent BEFORE sending, so a crash can be reconciled
       emit(ev);
       log('pay', `paying ${formatUnits(p.amount)} tSWARM to ${p.ensName} → ${p.recipient.slice(0, 10)}…`);
       try {
         const r = await this.client.payout({ jobId, receiptId: `${jobId}:${p.workerId}`, recipient: p.recipient, amount: p.amount });
+        this.journal?.append({ ...jr, state: 'confirmed', txHash: r.txHash });
         emit({ ...ev, state: 'confirmed', txHash: r.txHash, explorerUrl: r.explorerUrl });
         log('pay', `payout to ${p.ensName} confirmed (receipt verified)`);
       } catch (e) {
         const err = e as SettlementError;
+        this.journal?.append({ ...jr, state: 'failed', txHash: err.txHash, note: err.message.slice(0, 200) });
         emit({ ...ev, state: 'failed', error: `${err.kind ?? 'error'}: ${err.message}`, txHash: err.txHash });
         log('warn', `payout to ${p.ensName} failed: ${err.message}`);
       }
@@ -103,5 +110,33 @@ export class SettlementService {
         log('pay', `job finalized on Tachi; unused budget refunded (${f.txHash.slice(0, 10)}…)`);
       } catch (e) { log('warn', `finalize failed: ${(e as Error).message}`); }
     }
+  }
+
+  /**
+   * Startup reconciliation of journaled intents with no outcome. Payout is idempotent on-chain
+   * (unique receiptId), so: simulate -> "receipt used" => already paid (hash unknown); otherwise re-attempt.
+   */
+  async recoverJournal(log: (kind: 'pay' | 'warn', text: string) => void = () => {}): Promise<{ confirmed: number; failed: number; retried: number }> {
+    const res = { confirmed: 0, failed: 0, retried: 0 };
+    if (!this.client || !this.journal) return res;
+    const jobs = new Set<string>();
+    for (const e of this.journal.pending()) {
+      const out = (state: JournalEntry['state'], extra: Partial<JournalEntry>) => this.journal!.append({ ...e, state, ...extra });
+      try {
+        const job = await this.client.getJob(e.jobId);
+        if (!job.exists) { out('failed', { note: 'job not on chain' }); res.failed++; continue; }
+        const reason = await this.client.simulatePayout({ jobId: e.jobId, receiptId: e.receiptId, recipient: e.recipient as `0x${string}`, amount: BigInt(e.amount) });
+        if (reason !== null && /receipt used/i.test(reason)) {
+          out('confirmed', { note: 'recovered: receipt already used on-chain (tx hash unknown)' }); res.confirmed++;
+          log('pay', `recovered ${e.receiptId}: already paid on-chain`); jobs.add(e.jobId); continue;
+        }
+        if (reason !== null) { out('failed', { note: `recovery: ${reason}`.slice(0, 200) }); res.failed++; log('warn', `recovery of ${e.receiptId} not payable: ${reason}`); continue; }
+        const r = await this.client.payout({ jobId: e.jobId, receiptId: e.receiptId, recipient: e.recipient as `0x${string}`, amount: BigInt(e.amount) });
+        out('confirmed', { txHash: r.txHash, note: 'recovered: payout re-attempted after restart' }); res.retried++; res.confirmed++;
+        log('pay', `recovered ${e.receiptId}: payout sent (${r.txHash.slice(0, 10)}…)`); jobs.add(e.jobId);
+      } catch (err) { log('warn', `recovery of ${e.receiptId} errored (left as intent): ${(err as Error).message}`); }
+    }
+    for (const j of jobs) { try { await this.client.finalizeJob(j); } catch { /* already finalized or not open */ } }
+    return res;
   }
 }
