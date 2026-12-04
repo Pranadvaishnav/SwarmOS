@@ -5,7 +5,7 @@ import { colorize } from '@swarmos/compute';
 import { getSocket, store } from '../../socket';
 import { WorkerPool, runBenchmark } from '../../worker/pool';
 import { upsertPayment } from '../../lib/useOwnerRoom';
-import { loadOrCreateWallet } from '../../wallet';
+import { forgetEns, loadOrCreateWallet, loadStoredEns, signProof, storeEns } from '../../wallet';
 import { useWakeLock } from '../../lib/useWakeLock';
 import { ArrivalCard } from './ArrivalCard';
 import type { Preview, Running } from './ArrivalCard';
@@ -45,17 +45,32 @@ export function WorkerView({ roomId }: { roomId: string }) {
     userAgentClass: (/Mobi|Android|iPhone/i.test(navigator.userAgent) ? 'mobile' : 'desktop') as 'mobile' | 'desktop',
     benchItersPerMs: b, maxConcurrent: c,
   });
-  const register = (b: number, c: number, l: string) => getSocket().emit(EV.workerRegister, { label: l, capabilities: caps(b, c), payoutAddress: wallet.current!.address });
+  const nonce = useRef<string | null>(null);
+  const [claimed, setClaimed] = useState<string | null>(null);
+  const register = (b: number, c: number, l: string) => {
+    const addr = wallet.current!.address;
+    const ensName = loadStoredEns(addr) ?? undefined;
+    const proof = nonce.current ? signProof(roomId, nonce.current) ?? undefined : undefined; // old server: no nonce, no proof
+    if (ensName) setClaimed(ensName);
+    getSocket().emit(EV.workerRegister, { label: l, capabilities: caps(b, c), payoutAddress: addr, ...(ensName ? { ensName } : {}), ...(proof ? { proof } : {}) });
+  };
+  // Remember the name issued/verified for THIS wallet so the next session re-claims it instead of minting.
+  const meId = me?.identity;
+  useEffect(() => {
+    if (me?.identityStatus === 'resolved' && meId?.eligible && meId.ensName && meId.payoutAddress?.toLowerCase() === wallet.current!.address.toLowerCase()) storeEns(wallet.current!.address, meId.ensName);
+  }, [me?.identityStatus, meId?.eligible, meId?.ensName, meId?.payoutAddress]);
+  const forget = () => { forgetEns(wallet.current!.address); setClaimed(null); };
 
   useEffect(() => {
     const s = getSocket();
     const p = pool.current;
     const join = () => {
       s.emit(EV.roomJoin, { roomId, role: 'worker', sessionToken: store.get('swarm:session:' + roomId) ?? undefined },
-        (r: { ok: boolean; workerId?: string; sessionToken?: string; state?: RoomState; error?: string }) => {
+        (r: { ok: boolean; workerId?: string; sessionToken?: string; nonce?: string; state?: RoomState; error?: string }) => {
           if (!r.ok) return setStatus('error: ' + r.error);
           if (r.sessionToken) store.set('swarm:session:' + roomId, r.sessionToken);
           myId.current = r.workerId ?? '';
+          nonce.current = r.nonce ?? null;
           if (r.state) {
             setOrchestrator(r.state.orchestrator);
             setPayments((r.state.payments ?? []).filter((x) => x.workerId === myId.current));
@@ -153,13 +168,13 @@ export function WorkerView({ roomId }: { roomId: string }) {
       <main className="wmain">
         <div className="intro">
           <h1>Lend your device to an AI agent</h1>
-          <p>{orchestrator ? <>Agent <span className="mono ens">{orchestrator}</span> pays test tokens for verified compute.</> : 'An agent pays test tokens for verified compute.'} {sharing ? 'You can stop anytime.' : 'Nothing starts until you press Start sharing.'}</p>
+          <p>{orchestrator ? <>Agent <span className="mono ens">{orchestrator}</span> pays test tokens for spot-checked compute.</> : 'An agent pays test tokens for spot-checked compute.'} {sharing ? 'You can stop anytime.' : 'Nothing starts until you press Start sharing.'}</p>
         </div>
 
         {err && <div className="banner bad" role="alert">Cannot join this swarm: {status.slice(7)}</div>}
         {status === 'reconnecting' && <div className="banner bad" role="status"><span className="dot" />Connection lost. Reconnecting; sharing is paused until you opt in again.</div>}
 
-        <MeStrip me={me} sharing={sharing} payments={payments} />
+        <MeStrip me={me} sharing={sharing} payments={payments} welcomeBack={!!claimed && me?.identity?.ensName === claimed && !!me.identity.eligible} />
 
         <ArrivalCard jobs={jobs} recent={recent} rendered={done} owner={orchestrator} max={conc} />
 
@@ -170,7 +185,7 @@ export function WorkerView({ roomId }: { roomId: string }) {
         <details className="more panel-more">
           <summary>Identity, payouts &amp; wallet</summary>
           <div className="more-body">
-            <IdentityCard me={me} wallet={wallet.current.address} />
+            <IdentityCard me={me} wallet={wallet.current.address} stored={claimed ?? loadStoredEns(wallet.current.address)} onForget={forget} />
             <Earnings me={me} rendered={done} rejected={rejected} payments={payments} />
             {sharing && <ConsentCard ready benching={false} bench={bench} sharing conc={conc} label={label} wake={wake} wakeSupported={wl.supported} wakeHeld={wl.held}
               onStart={start} onConc={changeConc} onLabel={setLabel} onWake={setWake} />}

@@ -15,7 +15,7 @@ export function InfraChips({ infra }: { infra: InfraStatus | null }) {
         {ens.enabled ? <>ENS on Sepolia{ens.parent ? <> · <span className="mono">{ens.parent}</span></> : null}{ens.issuing ? ' · issuing subnames' : ' · resolving only'}</> : <>unavailable{ens.reason ? ` — ${ens.reason}` : ''}</>}
       </Chip>
       <Chip ok={st.enabled} label="Payments" title={st.settlement ?? st.reason ?? undefined}>
-        {st.enabled ? <>Tachi Signet{st.settlement ? <> · contract <span className="mono">{shortHex(st.settlement, 6, 4)}</span></> : null}</> : <>unavailable{st.reason ? ` — ${st.reason}` : ''}. Work is still verified; nothing will be paid</>}
+        {st.enabled ? <>Tachi Signet{st.settlement ? <> · contract <span className="mono">{shortHex(st.settlement, 6, 4)}</span></> : null}</> : <>unavailable{st.reason ? ` — ${st.reason}` : ''}. Work is still spot-checked; nothing will be paid</>}
       </Chip>
       <Chip ok={planner.kind === 'llm'} label="Planner" title="Planner output is only a proposal: validated against schema, budget and limits before use">
         {plannerLabel(planner)}

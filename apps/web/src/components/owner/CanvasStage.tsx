@@ -84,9 +84,9 @@ export const CanvasStage = forwardRef<CanvasSink, Props>(function CanvasStage({ 
 
   return (
     <div className="canvas-wrap" style={{ aspectRatio: spec ? `${spec.width} / ${spec.height}` : '16 / 9' }}>
-      <canvas ref={main} width={16} height={9} aria-label="Rendered output, assembled from verified tiles" role="img" />
+      <canvas ref={main} width={16} height={9} aria-label="Rendered output, assembled from spot-checked tiles" role="img" />
       <canvas ref={over} width={16} height={9} className="canvas-over" aria-hidden />
-      {!spec && <div className="canvas-empty"><strong>Output appears here</strong><span>Each verified tile from a worker is painted in as it arrives.</span></div>}
+      {!spec && <div className="canvas-empty"><strong>Output appears here</strong><span>Each accepted tile from a worker is painted in as it arrives.</span></div>}
     </div>
   );
 });

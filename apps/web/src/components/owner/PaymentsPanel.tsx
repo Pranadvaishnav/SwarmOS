@@ -10,14 +10,14 @@ export function PaymentsPanel({ payments, infra }: { payments: PaymentEvent[]; i
   return (
     <section className="panel" aria-labelledby="h-pay">
       <h2 id="h-pay">Payouts <small className="mono">Tachi signet</small></h2>
-      {off && <p className="note warn">Payments unavailable{infra.settlement.reason ? `: ${infra.settlement.reason}` : ''}. Verified work will not be paid.</p>}
+      {off && <p className="note warn">Payments unavailable{infra.settlement.reason ? `: ${infra.settlement.reason}` : ''}. Accepted work will not be paid.</p>}
       {payments.length > 0 && (
         <p className="note">
           <b className="amber mono">{fmtToken(paid)} tSWARM</b> confirmed on-chain across {confirmed.length} payout(s)
           {pending > 0 ? <>, <span className="accent">{pending} pending receipt</span></> : null}
         </p>
       )}
-      <PaymentList payments={payments} empty={off ? 'No payouts: settlement is off' : 'Payouts appear here once the job is verified'} />
+      <PaymentList payments={payments} empty={off ? 'No payouts: settlement is off' : 'Payouts appear here once tiles are accepted and settled'} />
     </section>
   );
 }

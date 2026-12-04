@@ -26,7 +26,7 @@ function Wallet({ address }: { address: string }) {
   );
 }
 
-export function IdentityCard({ me, wallet }: { me: WorkerPublic | null; wallet: string }) {
+export function IdentityCard({ me, wallet, stored, onForget }: { me: WorkerPublic | null; wallet: string; stored: string | null; onForget: () => void }) {
   const issuing = me?.identityStatus === 'issuing' || me?.identityStatus === 'resolving';
   return (
     <section className="panel" aria-labelledby="h-id">
@@ -54,6 +54,9 @@ export function IdentityCard({ me, wallet }: { me: WorkerPublic | null; wallet: 
             {me.identity?.reason && <div><dt>Note</dt><dd>{me.identity.reason}</dd></div>}
           </dl>
         </>
+      )}
+      {stored && (
+        <p className="note">This device remembers <span className="mono">{stored}</span> for this wallet and re-claims it next time. <button type="button" className="linkbtn" onClick={onForget}>Forget identity</button> (a new name will be issued next session).</p>
       )}
       <Wallet address={wallet} />
     </section>

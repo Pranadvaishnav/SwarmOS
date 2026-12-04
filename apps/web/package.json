@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@noble/curves": "^1.9.7",
+    "@noble/hashes": "^1.8.0",
     "@swarmos/compute": "*",
     "@swarmos/shared": "*",
     "@tachibtc/tachi-sdk-ts": "^0.3.0",
