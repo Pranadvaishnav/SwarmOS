@@ -71,3 +71,11 @@ Command: `node --import tsx tests/e2e/loop.mjs --browser --browsers=2 --size=512
 
 ## Public-playground protections (implemented + unit-tested)
 Escrow capacity guard (min(allowance, funder balance) minus in-flight; job fails before compute with an honest reason), `escrowCapacity` in /api/infra; job limits 5/10 min per room, 30/h global; DEMO_MAX_BUDGET defaults to 5 in production; /api/version build provenance. Server tests 47/47, security suite 121 PASS / 0 FAIL.
+
+## Public deployment with ENS + Tachi — LIVE VERIFIED 2026-12-05
+- Deployed revision: `/api/version` → commit `3a8769ffd135436af9ac0a19c7dc7071005a5ca1` (= git HEAD at deploy; architect re-checked). `/api/infra`: ENS enabled (swarmos.eth, issuing), settlement enabled (0xdbe963B6…0404), planner llm gemini-3.1-flash-lite.
+- Public paid run (`loop.mjs --url=https://swarmos-production.up.railway.app --browser --browsers=2 --size=512 --require-payments`): PASS, 64/64 tiles (33 + 31), identical image.
+  - `browser-cjaq-3146.swarmos.eth` → 0x75dBe92cA8fDE15f4F2B7827E40C33954fA9d4C3, issued https://sepolia.etherscan.io/tx/0x0744256e01b2791be959bb8a9ce9a7819ef05e1b894b45d0c1219d2eefd313da, paid 0.01081344 tSWARM https://signet.tachibtcscan.com/tx/1b666f273110cb21f97410ad4a909515bc84fa29d7db4cb9428c5668ad07003d (architect re-verified: status 1, balance 0.010813)
+  - `browser-zgif-cd31.swarmos.eth` → 0x06F5a31E6783Aa115B4eeEB2B3934E700A8f034D, issued https://sepolia.etherscan.io/tx/0x62db4b380b60be1e690780de32720309561574e1123ae5e13fa48ffd45e40733, paid 0.01015808 tSWARM https://signet.tachibtcscan.com/tx/3f3030f73d8a4520d1b84074badd7ad4f88760a0d745196bd673d0e028555bd0 (status 1, balance verified)
+- No secret values in Railway logs (exact-match check, 9 keys). Journal on volume /data: mounted, no errors; file write not directly observed (needs `railway ssh` key).
+- Escrow allowance re-set (bounded) to 500 tSWARM: https://signet.tachibtcscan.com/tx/d124fc8daa60ff8694926cbfc7cbf10b24ba37e8916d2f67a9c46bd151343760; public /api/infra escrowCapacity = 500 tSWARM (~100 jobs at the 5 tSWARM public cap).
