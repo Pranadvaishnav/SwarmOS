@@ -31,3 +31,9 @@ _none yet_
 
 ## Security (real server)
 - 2026-12-05 `node --import tsx tests/security/adversarial.mjs`: **121 PASS, 0 FAIL, 6 INFO** after fixing F1–F3 (see tests/security/REPORT.md).
+
+## Public deployment (Railway) — LIVE VERIFIED 2026-12-05
+- URL: https://swarmos-production.up.railway.app (project `SwarmOS`, service `swarmos`, single Node service from Dockerfile, deployed from clean HEAD snapshot).
+- Architect re-check: `/healthz` 200; `/api/infra` 200 (planner llm gemini-3.1-flash-lite; ENS + settlement disabled with honest reasons); `/join/abc123` 200 text/html (SPA fallback); `/api/nope` 404 (not SPA); Socket.IO handshake offers `websocket` upgrade.
+- Deploy agent: Socket.IO connected with websocket-only transport; `tests/e2e/loop.mjs --url=<public>` node mode 64/64 tiles, 13.2 s, image identical to local render; `--browser --browsers=2 --size=512` 16/16 tiles (12 + 4) by two real headless browsers, identical image. No secret values found in logs (exact-match check).
+- Persistence: Railway volume `swarmos-volume` mounted at `/data`, `DATA_DIR=/data` (settlement journal). Journal write not yet exercised (settlement disabled until Tachi contracts deploy).
