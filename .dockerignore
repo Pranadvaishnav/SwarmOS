@@ -1,0 +1,10 @@
+node_modules
+**/node_modules
+apps/web/dist
+contracts/out
+.env
+.env.*
+!.env.example
+.git
+docs/screenshots
+*.log
