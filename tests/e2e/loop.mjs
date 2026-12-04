@@ -25,7 +25,8 @@ const DROP = process.argv.includes('--drop-one');
 const W = arg('size', DROP ? 3072 : 512), H = arg('size', DROP ? 3072 : 512);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const procs = [];
-const fail = (m) => { console.error('FAIL:', m); cleanup(); process.exit(1); };
+const diagLogs = [];
+const fail = (m) => { console.error('FAIL:', m); for (const l of diagLogs.filter((l) => ['identity', 'warn', 'discover'].includes(l.kind)).slice(-20)) console.error('  log', l.kind + ':', l.text); cleanup(); process.exit(1); };
 const tmpDirs = [];
 // --profile-root=<dir>: reuse persistent browser profiles (<dir>/swarm-e2e-keep-pN) across runs, to show a returning
 // worker re-claiming its ENS name with a key proof. Kept profiles are not deleted on cleanup.
@@ -151,7 +152,7 @@ async function main() {
   });
   owner.on('task:reassigned', (e) => reassigned.push(e));
   const completed = new Promise((r) => owner.on('job:completed', r));
-  const logs = []; owner.on('agent:log', (l) => logs.push(l));
+  const logs = diagLogs; owner.on('agent:log', (l) => logs.push(l));
   let finalState = null; owner.on('job:updated', (j) => { if (j?.state) finalState = j.state; });
 
   const sharing = new Set();

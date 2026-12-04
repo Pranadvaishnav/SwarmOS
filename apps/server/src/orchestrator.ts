@@ -14,7 +14,7 @@ import { verifyKeyProof } from '@swarmos/tachi';
 import { JobLimiter, IssueLimiter, type JobLimitOpts } from './jobLimits';
 import { safeErr } from './errors';
 
-export interface OrchestratorOpts { replanDebounceMs?: number; maxReplans?: number; now?: () => number; limits?: JobLimitOpts; issueLimits?: { perRoomMax?: number; globalMax?: number }; maxBudget?: number }
+export interface OrchestratorOpts { replanDebounceMs?: number; maxReplans?: number; now?: () => number; limits?: JobLimitOpts; issueLimits?: { perRoomMax?: number; globalMax?: number }; maxBudget?: number; issueResolveRetryMs?: number }
 const REPLAN_MIN_REMAINING = 0.2;
 
 export class Orchestrator {
@@ -194,7 +194,13 @@ export class Orchestrator {
       }
       if (!name) { w.pub.identityStatus = 'none'; this.pushWorker(room, w); return; }
       w.pub.identityStatus = 'resolving'; this.pushWorker(room, w);
-      const id = await ids.resolve(name, true);
+      let id = await ids.resolve(name, true);
+      // Read-after-write: right after issuance a load-balanced RPC node may not yet serve the new records.
+      // Retry briefly (fresh names only); the records are authoritative once visible.
+      for (let i = 0; i < 6 && !returning && !id.eligible; i++) {
+        await new Promise((r) => setTimeout(r, this.opts.issueResolveRetryMs ?? 2500));
+        id = await ids.resolve(name, true);
+      }
       if (id.eligible && id.payoutAddress?.toLowerCase() !== claim.payoutAddress.toLowerCase()) {
         // The proven key is not the one this name pays: refuse (no mint, no impersonation of someone else's name).
         w.pub.identity = { ...id, eligible: false, reason: 'ENS ownership proof failed' };
