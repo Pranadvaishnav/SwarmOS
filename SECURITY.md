@@ -75,11 +75,12 @@ Assets: the coordinator's Tachi key (test funds), the ENS issuer key (test names
 
 ### 12. Worker-held payout key (test only)
 - Each worker browser generates a Tachi test key and sends only its derived address (`payoutAddress`). The coordinator (ENS issuer) publishes that address; settlement pays the ENS-resolved value. The private key stays in the browser (see limitations).
-- **In progress (DECISIONS.md #12):** a BIP-340 Schnorr proof of control over a single-use nonce is to be required before a name is issued, and returning devices re-claim their name. Not yet verified in EVIDENCE.md. Until it lands, a worker can claim an ENS name it does not own (REPORT.md P10).
+- **Key-ownership proof (DECISIONS.md #12), live on the public deployment.** `room:join` issues a single-use nonce. The worker signs a BIP-340 Schnorr message over the room, nonce and payout address. The server checks that the proof key maps to the payout address before it issues a name. A claimed name must resolve to the proven address, otherwise the worker is ineligible. Returning workers re-claim their name with a fresh proof and no new mint. Verified in two public paid runs (EVIDENCE.md "Key-ownership proof + returning-worker ENS re-claim"). The proof shows control of a key, not the identity of the person behind it.
 
 ### 13. Public playground protections (implemented, unit-tested)
 - Escrow capacity guard: a job fails before compute if the funder allowance or balance (minus in-flight escrow) cannot cover it, with an honest reason; capacity is exposed in `/api/infra`.
-- Job limits: 5 jobs per 10 minutes per room and 30 per hour globally (`apps/server/src/jobLimits.ts`). `DEMO_MAX_BUDGET` defaults to 5 in production and can only lower the cap.
+- Job limits: 5 jobs per 10 minutes per room and 30 per hour globally. Name issuance: 8 per room and 60 per hour globally (`apps/server/src/jobLimits.ts`). `DEMO_MAX_BUDGET` defaults to 5 in production and can only lower the cap.
+- Idle rooms (no sockets, no job in flight) are evicted after `ROOM_IDLE_MS` (default 15 minutes), so the room registry cannot be filled indefinitely (REPORT.md P9).
 - Errors sent to clients are reduced to their first line with URLs and keys redacted (`errors.ts`), so RPC URLs and API keys are not broadcast to rooms (REPORT.md P4).
 - `/api/version` reports build provenance; use it for the exact deployed commit.
 
@@ -113,9 +114,9 @@ Source: `tests/security/REPORT.md`, section "Payments / ENS boundary regression"
 | P5 | Medium | Recovery and live settlement could race on the same receipt | Fixed (in-flight set) |
 | P6 | Low | A dropped worker stuck in `resolving` or `issuing` could not re-register | Fixed |
 | P7 | Low | Orchestrator trusted planner bounds, NaN weights and sub-micro budgets | Fixed |
-| P8 | Medium | Recovery cannot tell "already paid" once the job is finalized, so a paid but unjournaled receipt can be journaled `failed` | Open in REPORT.md; being fixed, not yet verified |
-| P9 | Medium | Rooms are never evicted, so one client can fill the registry (`MAX_ROOMS=200`) | Open in REPORT.md; being fixed, not yet verified |
-| P10 | Low | A worker can claim any ENS name, so it can impersonate that name in the UI; unnamed registrations mint names with no global cap | Open in REPORT.md; being fixed (see ownership proof above), not yet verified |
+| P8 | Medium | Recovery cannot tell "already paid" once the job is finalized, so a paid but unjournaled receipt can be journaled `failed` | Fixed (unit-tested; not exercised on-chain) |
+| P9 | Medium | Rooms are never evicted, so one client can fill the registry (`MAX_ROOMS=200`) | Fixed: idle rooms evicted after `ROOM_IDLE_MS` (unit-tested; not exercised on-chain) |
+| P10 | Low | A worker can claim any ENS name, so it can impersonate that name in the UI; unnamed registrations mint names with no global cap | Fixed: key-ownership proof for claimed names, and issuance caps per room and global (unit-tested; proof verified live) |
 | P11 | Info | Payee snapshot uses the register-time ENS read; a late or reconnected worker may use a stale read | Open, accepted trade-off |
 
 Payout recipient is always the ENS-resolved address; a claimed `payoutAddress` is ignored when a name is given, and the snapshot prevents later redirection.
@@ -131,7 +132,8 @@ Payout recipient is always the ENS-resolved address; a claimed `payoutAddress` i
 7. **Owner token as bearer secret.** The owner token authorizes job actions for the room; there is no account system, and token distribution is the owner's responsibility.
 8. **Rate limits are per socket.** A client that opens many sockets gets more capacity. Session rebinding was not attacked in the adversarial suite.
 9. **Timing-based tests** (stale assignment, rate limiting) can flake on slow machines.
-10. **Public playground.** The public URL accepts anonymous rooms and devices. Each name issued costs Sepolia gas paid by the issuer, and job limits are per room and global, not per IP (REPORT.md P9, P10).
+10. **Public playground.** The public URL accepts anonymous rooms and devices. Each name issued costs Sepolia gas paid by the issuer. Job and issuance limits are per room and global, not per IP. Idle rooms are evicted (REPORT.md P9, P10).
+11. **Proof of key, not of identity.** A key-ownership proof shows that a device controls its payout key. It does not show who operates the device, and the coordinator still issues the names.
 
 ## Reporting
 
