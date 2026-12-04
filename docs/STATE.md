@@ -10,11 +10,10 @@ Updated 2026-12-05 (IST morning). Deadline: 2026-12-06 17:30 IST (12:00 UTC).
 - Public deploy — LIVE VERIFIED at https://swarmos-production.up.railway.app, revision 3a8769f (/api/version), ENS + Tachi + Gemini enabled; public paid run passed; escrow capacity 500 tSWARM.
 - Worker failure recovery — LIVE VERIFIED (--drop-one).
 
-## In flight
-- Backend: P8 receiptUsed-first journal recovery, P9 room TTL, P10 ENS issuance caps, DECISIONS #12 server-side key-ownership proof (web side committed 11f2597).
-- Public deploy at 6bedf5c (security fixes P1–P7 live, /api/version verified).
+- Key-ownership proof + returning-worker ENS re-claim — LIVE VERIFIED on public (30e448f).
 
-## Next (architect)
-1. Commit backend work → redeploy → public 2-browser paid run (--require-payments) → evidence.
-2. Human: physical-device run and demo video (docs/DEMO_SCRIPT.md).
-3. Final docs pass (P8–P10 + proof status), submission checklist.
+## In flight
+- Docs: flip "in progress" proof/P8–P10 wording to verified; submission checklist.
+
+## Human
+- Physical-device run (phones on the public URL) and demo video (docs/DEMO_SCRIPT.md).
