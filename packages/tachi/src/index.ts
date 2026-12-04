@@ -42,6 +42,11 @@ export function createSettlementClient(opts: SettlementClientOptions) {
       const out = await sender.read(opts.tokenAddress, encodeFunctionData({ abi: swarmTokenAbi, functionName: "balanceOf", args: [a] }));
       return decodeFunctionResult({ abi: swarmTokenAbi, functionName: "balanceOf", data: out as `0x${string}` }) as bigint;
     },
+    /** ERC-20 allowance(owner -> spender) in base units. */
+    async allowance(owner: `0x${string}`, spender: `0x${string}`): Promise<bigint> {
+      const out = await sender.read(opts.tokenAddress, encodeFunctionData({ abi: swarmTokenAbi, functionName: "allowance", args: [owner, spender] }));
+      return decodeFunctionResult({ abi: swarmTokenAbi, functionName: "allowance", data: out as `0x${string}` }) as bigint;
+    },
     async getJob(jobId: string) {
       const out = await sender.read(opts.settlementAddress, encodeFunctionData({ abi: swarmSettlementAbi, functionName: "getJob", args: [toBytes32(jobId)] }));
       const [funder, budget, spent, open, exists] = decodeFunctionResult({ abi: swarmSettlementAbi, functionName: "getJob", data: out as `0x${string}` });

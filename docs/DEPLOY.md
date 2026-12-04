@@ -23,6 +23,14 @@ Deploy from a clean snapshot of HEAD so uncommitted work never ships:
 - Optional: `ORCHESTRATOR_NAME`, `PLANNER_MODEL`, `CORS_ORIGIN`, `DEMO_MAX_BUDGET`, `DEFAULT_WORKER_PRICE`, `ENS_DISABLED`, `SETTLEMENT_DISABLED`
 - `PORT` is injected by Railway.
 
+- Public-demo protections (env, all optional): `DEMO_MAX_BUDGET` (default **5** when `NODE_ENV=production`), `JOB_MAX_PER_ROOM` (5 per 10 min per room), `JOB_MAX_GLOBAL_PER_HOUR` (30). One active job per room is always enforced.
+- Escrow capacity: each `openJob` pulls the full budget from the demo funder and refunds do not restore allowance, so the server refuses jobs whose budget exceeds min(allowance, funder balance) and exposes `settlement.escrowCapacity` in `/api/infra`. Operator re-approval (LOCAL only, never on Railway): `npx tsx packages/tachi/scripts/approve.ts --amount 200`.
+
+## Build provenance
+`GET /api/version` returns `{commit, builtAt}` from `build-info.json` at the repo root (else `{commit:null}`). Before uploading, write it from the exact commit being deployed:
+`node -e "require('fs').writeFileSync('build-info.json', JSON.stringify({commit: process.argv[1], builtAt: new Date().toISOString()}))" $(git rev-parse HEAD)`
+(`build-info.json` must be included in the upload and not dockerignored.)
+
 ## Volume
 A Railway volume is mounted at `/data` (`railway volume add --mount-path /data`), so `settlement-journal.jsonl` survives redeploys. On Git Bash for Windows prefix with `MSYS_NO_PATHCONV=1` or the path is mangled.
 

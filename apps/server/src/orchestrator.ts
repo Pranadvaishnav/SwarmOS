@@ -9,19 +9,24 @@ import { costOf, formatUnits, parsePrice, toBaseUnits, worstCaseCost } from './p
 import { Scheduler, type Assignment, type Revoked, type CompleteResult } from './scheduler';
 import type { Room, RoomManager, WorkerRec, JobRun } from './rooms';
 import type { Planner } from './planner';
+import { JobLimiter, type JobLimitOpts } from './jobLimits';
 
-export interface OrchestratorOpts { replanDebounceMs?: number; maxReplans?: number; now?: () => number }
+export interface OrchestratorOpts { replanDebounceMs?: number; maxReplans?: number; now?: () => number; limits?: JobLimitOpts; maxBudget?: number }
 const REPLAN_MIN_REMAINING = 0.2;
 
 export class Orchestrator {
   constructor(
     private io: Server, private rooms: RoomManager, private planner: Planner,
     private identity?: IdentityService, private settlement?: SettlementService, private opts: OrchestratorOpts = {},
-  ) {}
+  ) { this.limiter = new JobLimiter(opts.limits); }
+  private limiter: JobLimiter;
   private now() { return (this.opts.now ?? Date.now)(); }
 
   /** Max per-job budget for the public demo (whole tSWARM). Deterministic; the LLM cannot raise it. */
-  private readonly maxBudget = Math.min(Number(process.env.DEMO_MAX_BUDGET ?? LIMITS.maxBudgetUnits), LIMITS.maxBudgetUnits);
+  private get maxBudget() {
+    const pub = process.env.NODE_ENV === 'production' || !!process.env.RAILWAY_ENVIRONMENT; // public deploy default: 5
+    return Math.min(this.opts.maxBudget ?? Number(process.env.DEMO_MAX_BUDGET ?? (pub ? 5 : LIMITS.maxBudgetUnits)), LIMITS.maxBudgetUnits);
+  }
 
   /** ENS-gated eligibility. Without ENS configured (local dev) every sharing worker is eligible but cannot be paid. */
   eligible(w: WorkerPublic, maxPrice?: bigint): boolean {
@@ -141,7 +146,7 @@ export class Orchestrator {
         this.log(room, 'identity', `minting ENS identity for ${w.pub.label} under ${ids.parent} (Sepolia)…`);
         const out = await ids.issue(w.pub.label, claim.payoutAddress);
         name = out.name;
-        this.log(room, 'identity', `issued ${out.name}${out.txHash ? ' — tx ' + out.txHash.slice(0, 10) + '…' : ''}`);
+        this.log(room, 'identity', `issued ${out.name}${out.txHash ? ` — tx ${out.txHash} https://sepolia.etherscan.io/tx/${out.txHash}` : ''}`);
       }
       if (!name) { w.pub.identityStatus = 'none'; this.pushWorker(room, w); return; }
       w.pub.identityStatus = 'resolving'; this.pushWorker(room, w);
@@ -258,8 +263,17 @@ export class Orchestrator {
     const cur = room.job?.pub.state;
     if (cur === 'planning' || cur === 'running') return { ok: false, error: 'a job is already active' };
     if (!(budget > 0) || budget > this.maxBudget) return { ok: false, error: `budget must be between 0 and ${this.maxBudget} tSWARM (public demo cap)` };
-    const jobId = 'job-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+    const limited = this.limiter.check(room.id);
+    if (limited) { this.log(room, 'warn', limited); return { ok: false, error: limited }; }
     const budgetUnits = toBaseUnits(budget);
+    const escrowing = !!(this.settlement?.enabled && this.identity?.enabled);
+    if (escrowing) {
+      const why = await this.settlement!.reserveEscrow(budgetUnits);
+      if (why) { this.log(room, 'warn', why); return { ok: false, error: why }; }
+    }
+    this.limiter.record(room.id);
+    const release = () => { if (escrowing) this.settlement!.releaseEscrow(budgetUnits); };
+    const jobId = 'job-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
     const run: JobRun = {
       pub: { jobId, state: 'planning', prompt, plan: null, totalTiles: 0, acceptedTiles: 0, spent: '0', createdAt: Date.now() },
       sched: null, tiles: new Map(), perWorker: {}, budget: budgetUnits, spent: 0n, payees: new Map(),
@@ -285,14 +299,14 @@ export class Orchestrator {
     try {
       plan = await this.planner.plan({ prompt, budget, workers: eligibleWorkers });
     } catch (e) {
-      run.pub.state = 'failed'; this.pushJob(room);
+      release(); run.pub.state = 'failed'; this.pushJob(room);
       this.log(room, 'warn', `planning failed: ${(e as Error).message}`);
       return { ok: false, error: 'planning failed' };
     }
     plan = { ...plan, budget: budgetUnits.toString() }; // protocol: base units; LLM never sets money
     let rects = partition(plan.spec);
     if (rects.length > LIMITS.maxTilesPerJob) {
-      run.pub.state = 'failed'; this.pushJob(room);
+      release(); run.pub.state = 'failed'; this.pushJob(room);
       return { ok: false, error: 'too many tiles' };
     }
     // Deterministic budget check: worst case = every tile priced at the most expensive admissible worker.
@@ -315,7 +329,7 @@ export class Orchestrator {
         } else this.log(room, 'warn', 'planner proposed no usable reduced spec');
       }
       if (worst > budgetUnits) {
-        run.pub.state = 'failed'; this.pushJob(room);
+        release(); run.pub.state = 'failed'; this.pushJob(room);
         this.log(room, 'warn', `insufficient budget: worst-case cost ${formatUnits(worst)} tSWARM > budget ${formatUnits(budgetUnits)} tSWARM`);
         return { ok: false, error: `insufficient budget: needs up to ${formatUnits(worst)} tSWARM` };
       }
@@ -325,8 +339,8 @@ export class Orchestrator {
     if (this.settlement?.enabled && this.identity?.enabled) {
       this.log(room, 'pay', `escrowing ${formatUnits(budgetUnits)} tSWARM for this job on Tachi Signet…`);
       this.settlement.openJob(jobId, budgetUnits).then(
-        (r) => this.log(room, 'pay', `escrow confirmed on Tachi (${r.txHash.slice(0, 10)}…)`),
-        (e) => this.log(room, 'warn', `escrow failed: ${(e as Error).message}`),
+        (r) => { release(); this.log(room, 'pay', `escrow confirmed on Tachi (${r.txHash.slice(0, 10)}…)`); },
+        (e) => { release(); this.log(room, 'warn', `escrow failed: ${(e as Error).message}`); },
       );
     }
     run.sched = new Scheduler(plan.spec, rects);

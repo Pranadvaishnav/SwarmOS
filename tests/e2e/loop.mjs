@@ -2,6 +2,7 @@
  * End-to-end loop check. Run from repo root:
  *   node --import tsx tests/e2e/loop.mjs            # Node-client integration test (NOT a browser test)
  *   node --import tsx tests/e2e/loop.mjs --browser  # worker = real headless Edge/Chrome via CDP
+ *   ... --drop-one   # (browser, >=2 browsers) kill one browser process tree mid-job after it has an accepted tile; job must still complete
  *   node --import tsx tests/e2e/loop.mjs --url=https://host  # target an existing server instead of starting one
  *   node --import tsx tests/e2e/loop.mjs --browser --browsers=2 --size=1024  # N independent browser contexts (separate profiles)
  * Starts the real server (serving apps/web/dist; run `npm run build -w apps/web` first for --browser).
@@ -20,7 +21,8 @@ const EXT = process.argv.find((a) => a.startsWith('--url='))?.slice(6).replace(/
 const URL_ = EXT ?? `http://localhost:${PORT}`;
 const arg = (k, d) => Number(process.argv.find((a) => a.startsWith(`--${k}=`))?.split('=')[1] ?? d);
 const NB = BROWSER ? arg('browsers', 1) : 0;
-const W = arg('size', 512), H = arg('size', 512);
+const DROP = process.argv.includes('--drop-one');
+const W = arg('size', DROP ? 3072 : 512), H = arg('size', DROP ? 3072 : 512);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const procs = [];
 const fail = (m) => { console.error('FAIL:', m); cleanup(); process.exit(1); };
@@ -31,6 +33,9 @@ function cleanup() {
     try { if (process.platform === 'win32' && p.pid) execSync(`taskkill /PID ${p.pid} /T /F`, { stdio: 'ignore' }); else p.kill('SIGKILL'); } catch {}
   }
   procs.length = 0;
+  if (process.platform === 'win32') for (const d of tmpDirs) { // browsers may re-exec: kill anything still carrying our unique profile dir
+    try { execSync(`powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${path.basename(d)}*' -and $_.ProcessId -ne $PID } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"`, { stdio: 'ignore' }); } catch {}
+  }
   for (const d of tmpDirs.splice(0)) { for (let i = 0; i < 5; i++) { try { rmSync(d, { recursive: true, force: true }); break; } catch { execSync(process.platform === 'win32' ? 'ping -n 2 127.0.0.1' : 'sleep 1', { stdio: 'ignore' }); } } }
 }
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { cleanup(); process.exit(130); });
@@ -38,7 +43,7 @@ const emitAck = (s, ev, ...a) => new Promise((res) => s.emit(ev, ...a, res));
 
 async function startServer() {
   if (EXT) { if (!(await fetch(URL_ + '/healthz')).ok) fail('external server unhealthy'); console.log('using existing server', URL_); return; }
-  const p = spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/index.ts'], { env: { ...process.env, PORT: String(PORT) }, stdio: 'inherit' });
+  const p = spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/index.ts'], { env: { ...process.env, PORT: String(PORT), ...(DROP ? { GEMINI_API_KEY: '', ANTHROPIC_API_KEY: '' } : {}) } /* drop-one uses the deterministic planner so job size is predictable */, stdio: 'inherit' });
   procs.push(p);
   for (let i = 0; i < 50; i++) { try { if ((await fetch(URL_ + '/healthz')).ok) return; } catch {} await sleep(200); }
   fail('server did not start');
@@ -75,7 +80,18 @@ async function launchBrowserWorker(roomId, idx = 0) {
   tmpDirs.push(dir);
   // Port 0 = browser picks a free port and writes it to <profile>/DevToolsActivePort. This guarantees we
   // drive the browser we just launched (fresh profile), never a stale instance squatting on a fixed port.
-  procs.push(spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--disable-gpu', 'about:blank'], { stdio: 'ignore' }));
+  // Non-blocking kill (the event loop must keep servicing the owner socket). Chrome/Edge may re-exec, so on Windows
+  // also kill every process whose command line carries our unique profile dir.
+  const killTree = () => {
+    try {
+      if (process.platform === 'win32') {
+        spawn('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${path.basename(dir)}*' } | ForEach-Object { taskkill /PID $_.ProcessId /T /F }`], { stdio: 'ignore' });
+        if (child.pid) spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+      } else child.kill('SIGKILL');
+    } catch {}
+  };
+  const child = spawn(exe, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${dir}`, '--no-first-run', '--disable-gpu', 'about:blank'], { stdio: 'ignore' });
+  procs.push(child);
   let port;
   for (let i = 0; i < 100 && !port; i++) {
     try { port = Number(readFileSync(path.join(dir, 'DevToolsActivePort'), 'utf8').split(/\r?\n/)[0]); } catch {}
@@ -99,7 +115,7 @@ async function launchBrowserWorker(roomId, idx = 0) {
   await waitFor(`[...document.querySelectorAll('button')].some(b=>b.textContent.includes('Start sharing')&&!b.disabled)`, 'start sharing button');
   await evalJs(`[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Start sharing')).click()`);
   await waitFor(`[...document.querySelectorAll('button')].some(b=>b.textContent.includes('Stop sharing'))`, 'sharing started (benchmark + opt-in)');
-  return { evalJs };
+  return { evalJs, kill: () => { killTree(); try { child.kill('SIGKILL'); } catch {} } };
 }
 
 async function main() {
@@ -109,13 +125,21 @@ async function main() {
   const room = await emitAck(owner, 'room:create');
   if (!room.ok) fail('room:create');
   console.log('room', room.roomId);
-  const assembled = new Uint16Array(W * H); let accepted = 0; const workerIds = new Set(); let spec;
-  owner.on('job:planned', (p) => { spec = p.spec; });
+  const acceptedRects = []; let killed = false, killedAt = 0, victim = null; const reassigned = [];
+  let assembled = new Uint16Array(W * H); let accepted = 0; const workerIds = new Set(); let spec;
+  owner.on('job:planned', (p) => { spec = p.spec; assembled = new Uint16Array(spec.width * spec.height); }); // the planner may choose its own dimensions
   owner.on('tile:accepted', (t) => {
     const b = t.iterations; const c = b instanceof ArrayBuffer ? new Uint16Array(b) : new Uint16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
-    for (let j = 0; j < t.rect.h; j++) assembled.set(c.subarray(j * t.rect.w, (j + 1) * t.rect.w), (t.rect.y + j) * W + t.rect.x);
+    for (let j = 0; j < t.rect.h; j++) assembled.set(c.subarray(j * t.rect.w, (j + 1) * t.rect.w), (t.rect.y + j) * spec.width + t.rect.x);
     accepted++; workerIds.add(t.workerId);
+    acceptedRects.push({ workerId: t.workerId, rect: t.rect });
+    if (DROP && !killed && browsers.length && t.workerId === browsers[0].workerId) {
+      killed = true; killedAt = accepted; victim = t.workerId;
+      console.log(`DROP-ONE: killing browser of ${victim} after its first accepted tile (${accepted} accepted so far)`);
+      browsers[0].kill();
+    }
   });
+  owner.on('task:reassigned', (e) => reassigned.push(e));
   const completed = new Promise((r) => owner.on('job:completed', r));
   const logs = []; owner.on('agent:log', (l) => logs.push(l));
   let finalState = null; owner.on('job:updated', (j) => { if (j?.state) finalState = j.state; });
@@ -133,7 +157,16 @@ async function main() {
   console.log('infra:', JSON.stringify({ ens: infra.ens.enabled && infra.ens.parent, settlement: infra.settlement.enabled && infra.settlement.settlement, planner: infra.planner.model ?? infra.planner.kind }));
   let nw;
   const need = BROWSER ? NB : 1;
-  if (BROWSER) await Promise.all(Array.from({ length: NB }, (_, i) => launchBrowserWorker(room.roomId, i)));
+  if (DROP && (!BROWSER || NB < 2)) fail('--drop-one needs --browser --browsers>=2');
+  const browsers = [];
+  if (BROWSER && DROP) { // sequential so each browser can be mapped to its workerId
+    for (let i = 0; i < NB; i++) {
+      const before = new Set(sharing);
+      const b = await launchBrowserWorker(room.roomId, i);
+      for (let k = 0; k < 100 && sharing.size === before.size; k++) await sleep(100);
+      b.workerId = [...sharing].find((x) => !before.has(x)); browsers.push(b);
+    }
+  } else if (BROWSER) await Promise.all(Array.from({ length: NB }, (_, i) => launchBrowserWorker(room.roomId, i)));
   else nw = nodeWorker(room.roomId);
   // wait until the owner sees every worker sharing
   for (let i = 0; i < 150 && sharing.size < need; i++) await sleep(100);
@@ -144,11 +177,11 @@ async function main() {
     for (const [wid, id] of idents) console.log('ENS identity', wid, id.ensName, 'payout', id.payoutAddress, 'price', id.price, 'bench', Math.round(caps.get(wid)?.benchItersPerMs ?? 0), 'iters/ms', caps.get(wid)?.userAgentClass);
   }
 
-  const r = await emitAck(owner, 'job:create', { prompt: `${W}x${H} quick ember`, budget: 5 });
+  const r = await emitAck(owner, 'job:create', { prompt: DROP ? `${W}x${H} seahorse 2000 iterations ember` : `${W}x${H} quick ember`, budget: 5 });
   if (!r.ok) fail('job:create ' + r.error);
   const job = await Promise.race([completed, sleep(180000).then(() => null)]);
-  if (!job) fail(`timeout; accepted ${accepted}`);
-  const expected = renderTile(spec, { x: 0, y: 0, w: W, h: H });
+  if (!job) { for (const l of logs.slice(-25)) console.log('LOG', l.kind + ':', l.text.slice(0, 200)); fail(`timeout; accepted ${accepted}`); }
+  const expected = renderTile(spec, { x: 0, y: 0, w: spec.width, h: spec.height });
   const identical = expected.every((v, i) => v === assembled[i]);
   console.log(`mode: ${BROWSER ? 'REAL BROWSER worker (CDP)' : 'Node-client integration test (NOT a browser)'}`);
   console.log(`tiles accepted ${accepted}/${job.totalTiles}, state ${job.state}, wall ${job.metrics?.wallMs} ms, workers ${workerIds.size}`);
@@ -161,9 +194,26 @@ async function main() {
     for (let i = 0; i < 1800 && ([...payments.values()].some((p) => p.state === 'pending') || payments.size === 0); i++) await sleep(100);
     for (let i = 0; i < 1800 && finalState !== 'completed' && finalState !== 'failed'; i++) await sleep(100);
     console.log('final job state:', finalState);
-    for (const l of logs.filter((l) => l.kind === 'pay' || l.kind === 'plan' || l.kind === 'warn')) console.log('LOG', l.kind + ':', l.text);
+    for (const l of logs.filter((l) => l.kind === 'pay' || l.kind === 'plan' || l.kind === 'warn' || l.kind === 'identity')) console.log('LOG', l.kind + ':', l.text);
     for (const p of payments.values()) console.log('PAYMENT', p.state, p.ensName, p.recipient, p.amount, p.txHash ?? '', p.error ?? '');
     if (process.argv.includes('--require-payments') && ![...payments.values()].some((p) => p.state === 'confirmed')) fail('no confirmed payment');
+  }
+  if (DROP) {
+    if (!killed) fail('drop-one: victim never produced an accepted tile before completion');
+    if (killedAt >= job.totalTiles) fail('drop-one: job finished before the kill; use a larger --size');
+    const re = reassigned.filter((e) => e.fromWorkerId === victim);
+    console.log(`DROP-ONE: victim ${victim}; tiles reassigned from victim: ${re.length}; survivor tiles: ${acceptedRects.filter((a) => a.workerId !== victim).length}`);
+    if (re.length < 1) fail('drop-one: no tile was reassigned from the dropped worker');
+    if (acceptedRects.filter((a) => a.workerId !== victim).length < 1) fail('drop-one: survivor contributed nothing');
+    if (infra.settlement.enabled) {
+      const { costOf } = await import('../../apps/server/src/pricing.ts');
+      const id = idents.get(victim);
+      const mine = acceptedRects.filter((a) => a.workerId === victim);
+      const expectedAmt = mine.reduce((sum, a) => sum + costOf(spec, [a.rect], BigInt(id.price)), 0n);
+      const pay = [...payments.values()].find((p) => p.workerId === victim && p.state === 'confirmed');
+      console.log(`DROP-ONE: victim accepted ${mine.length} tile(s), expected payout ${expectedAmt}, paid ${pay?.amount ?? 'none'} tx ${pay?.txHash ?? ''}`);
+      if (!pay || BigInt(pay.amount) !== expectedAmt) fail('drop-one: dropped worker not paid exactly for its accepted tiles');
+    }
   }
   if (BROWSER && workerIds.size < NB) fail(`only ${workerIds.size}/${NB} browser contexts contributed accepted tiles`);
   console.log('PASS');

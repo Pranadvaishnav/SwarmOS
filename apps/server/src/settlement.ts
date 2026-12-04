@@ -44,11 +44,37 @@ export class SettlementService {
 
   get enabled() { return this.client !== null; }
 
+  private capacity: bigint | null = null;
+  private reserved = 0n;
+  /** Read min(funder allowance -> settlement, funder balance) from chain, less in-flight escrows. Null if unreadable. */
+  async refreshCapacity(): Promise<bigint | null> {
+    if (!this.client || !this.deployment) return null;
+    try {
+      const f = this.deployment.funder;
+      const [al, bal] = await Promise.all([this.client.allowance(f, this.deployment.settlement), this.client.balanceOf(f)]);
+      const min = al < bal ? al : bal;
+      this.capacity = min > this.reserved ? min - this.reserved : 0n;
+    } catch { /* keep last known value */ }
+    return this.capacity;
+  }
+  get escrowCapacity() { return this.capacity; }
+  /** Guard before escrow: returns an error message if the budget cannot be escrowed; otherwise reserves it. */
+  async reserveEscrow(budget: bigint): Promise<string | null> {
+    if (!this.client) return null;
+    const cap = await this.refreshCapacity();
+    if (cap === null) return null; // unreadable: do not block; openJob will fail honestly if it must
+    if (budget > cap) return `escrow allowance exhausted — operator must re-approve (available ${formatUnits(cap)} tSWARM, job needs ${formatUnits(budget)})`;
+    this.reserved += budget; this.capacity = cap - budget;
+    return null;
+  }
+  releaseEscrow(budget: bigint) { this.reserved = this.reserved > budget ? this.reserved - budget : 0n; void this.refreshCapacity(); }
+
   publicInfo() {
     return {
       enabled: this.enabled,
       network: 'tachi-signet',
       reason: this.disabledReason,
+      escrowCapacity: this.capacity === null ? undefined : this.capacity.toString(),
       settlement: this.deployment?.settlement ?? null,
       token: this.deployment?.token ?? null,
     };
@@ -74,8 +100,7 @@ export class SettlementService {
     if (!this.client) return;
     let openErr: unknown = null;
     try {
-      const o = await this.openJob(jobId, budget);
-      log('pay', `budget escrow confirmed on Tachi (${o.txHash.slice(0, 10)}…)`);
+      await this.openJob(jobId, budget); // confirmation is logged once, by the orchestrator that started the escrow
     } catch (e) { openErr = e; }
 
     for (const p of payees) {

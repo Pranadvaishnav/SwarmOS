@@ -31,6 +31,11 @@ const dist = path.resolve(here, '../../web/dist');
 const PORT = Number(process.env.PORT ?? 8787);
 const app = express();
 app.disable('x-powered-by');
+// Build provenance: deploy writes build-info.json ({commit, builtAt}) from `git rev-parse HEAD` before upload.
+app.get('/api/version', (_q, r) => {
+  try { const b = JSON.parse(fs.readFileSync(path.join(repoRoot, 'build-info.json'), 'utf8')); r.json({ commit: b.commit ?? null, builtAt: b.builtAt ?? null }); }
+  catch { r.json({ commit: null }); }
+});
 app.get('/healthz', (_q, r) => r.json({ ok: true }));
 if (fs.existsSync(dist)) {
   app.use(express.static(dist));
@@ -45,6 +50,8 @@ const planner = createPlanner();
 const identity = new IdentityService();
 const settlement = new SettlementService(repoRoot, new Journal());
 if (settlement.enabled) {
+  void settlement.refreshCapacity();
+  setInterval(() => void settlement.refreshCapacity(), 60_000).unref();
   settlement.recoverJournal((k, t) => console.log(`[journal:${k}]`, t)).then(
     (r) => { if (r.confirmed + r.failed) console.log('[journal] recovery', JSON.stringify(r)); },
     (e) => console.warn('[journal] recovery failed:', (e as Error).message),

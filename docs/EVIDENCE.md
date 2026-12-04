@@ -61,3 +61,13 @@ Command: `node --import tsx tests/e2e/loop.mjs --browser --browsers=2 --size=512
 - `orchestrator.swarmos.eth` `agent-endpoint[web]` = https://swarmos-production.up.railway.app — tx https://sepolia.etherscan.io/tx/0x74c9a56aec9efc530173b1d16df795e80e7cc57b4eecb05adfc25cf6b22d4f5a (resolve.ts confirms endpoint set, eligible=true).
 - Deployer balance after all ENS work: 0.09903 ETH. Subname issuance ≈ 1.22M gas (one multicall) ≈ 5e-8 ETH at current Sepolia gas price.
 - All ENS tx hashes in deployments/ens-*.json are full-length. The scoped-permission "operator setAddress rejected" check is an eth_call simulation (not broadcast).
+
+## Worker failure recovery — LIVE VERIFIED 2026-12-05
+`node --import tsx tests/e2e/loop.mjs --browser --browsers=2 --drop-one --require-payments` (deterministic planner, 3072² @ 2000 iter, live ENS + Tachi): one browser's process tree killed mid-job; job completed with image identical to local render; 2 tiles reassigned from the dropped worker to the survivor; dropped worker paid exactly for its 58 accepted tiles (1.5204352 tSWARM).
+- ENS issuance txs: https://sepolia.etherscan.io/tx/0x07837f37b228e102b531ed065fd09f8ca2658002b329a5a245065b1d58e5d61b, https://sepolia.etherscan.io/tx/0xfea62b7da4687747f47323cafca0e90d83084d739c6e8223a9566cb31c7622b3
+- Payout to dropped worker (browser-56e5-2111): https://signet.tachibtcscan.com/tx/841598436499fb89d1d6f42ffcf5ae4a45c17cd640d64032b2e2c23770448460 (architect re-verified: receipt status 1)
+- Payout to survivor (browser-ldga-163b): https://signet.tachibtcscan.com/tx/f048bb15c4408506c5393f48cde978cd58a41a794756aeac9edbcfc5f45a23bc (receipt status 1)
+- Limit: the kill lands after ~1–2 s, so the victim had already finished most of its tiles; reassignment proven on 2 tiles.
+
+## Public-playground protections (implemented + unit-tested)
+Escrow capacity guard (min(allowance, funder balance) minus in-flight; job fails before compute with an honest reason), `escrowCapacity` in /api/infra; job limits 5/10 min per room, 30/h global; DEMO_MAX_BUDGET defaults to 5 in production; /api/version build provenance. Server tests 47/47, security suite 121 PASS / 0 FAIL.

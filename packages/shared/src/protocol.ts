@@ -244,7 +244,7 @@ export interface AgentLogLine {
 
 export interface InfraStatus {
   ens: { enabled: boolean; network: 'sepolia'; parent: string | null; issuing: boolean; reason: string | null };
-  settlement: { enabled: boolean; network: 'tachi-signet'; settlement: string | null; token: string | null; reason: string | null };
+  settlement: { enabled: boolean; network: 'tachi-signet'; settlement: string | null; token: string | null; reason: string | null; /** min(funder allowance to settlement, funder balance) in base units, less in-flight escrows. */ escrowCapacity?: string };
   planner: { kind: 'llm' | 'deterministic'; model: string | null };
 }
 

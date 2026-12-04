@@ -37,7 +37,8 @@ export interface Room {
 const MAX_ROOMS = 200;
 const MAX_WORKERS_PER_ROOM = 200;
 const MAX_LOG = 300;
-const ORCHESTRATOR = process.env.ORCHESTRATOR_NAME ?? 'swarmos-orchestrator';
+/** Read lazily: modules load before index.ts calls loadEnv (ESM import hoisting). */
+const orchestratorName = () => process.env.ORCHESTRATOR_NAME ?? 'swarmos-orchestrator';
 
 export const defaultCaps = (): DeviceCapabilities => ({ cores: 1, userAgentClass: 'unknown', benchItersPerMs: 0, maxConcurrent: 1 });
 const token = (n: number) => randomBytes(n).toString('hex');
@@ -105,7 +106,7 @@ export class RoomManager {
 
   state(room: Room): RoomState {
     return {
-      roomId: room.id, orchestrator: ORCHESTRATOR,
+      roomId: room.id, orchestrator: orchestratorName(),
       workers: [...room.workers.values()].map((w) => w.pub),
       job: room.job?.pub ?? null, payments: room.payments, log: room.log, infra: this.infra?.(),
     };

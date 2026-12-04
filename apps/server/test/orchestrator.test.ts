@@ -184,3 +184,44 @@ describe('journal replay idempotency', () => {
     expect(r.failed).toBe(1); expect(client.payout).not.toHaveBeenCalled(); expect(journal.pending()).toHaveLength(0);
   });
 });
+
+describe('public playground protections', () => {
+  it('per-room limit and global limit give honest errors', async () => {
+    const { room, orch, add } = setup(new DeterministicPlanner(), { limits: { perRoomMax: 2, globalMax: 3 } });
+    add('a');
+    for (let i = 0; i < 2; i++) { expect((await orch.createJob(room, 'small', 1)).ok).toBe(true); orch.cancelJob(room); }
+    const r = await orch.createJob(room, 'small', 1);
+    expect(r.ok).toBe(false); expect((r as any).error).toContain('per 10 minutes per room');
+  });
+  it('global cap spans rooms', async () => {
+    const rooms = new RoomManager();
+    const orch = new Orchestrator(io, rooms, new DeterministicPlanner(), undefined, undefined, { limits: { globalMax: 1 } });
+    const r1 = rooms.create()!, r2 = rooms.create()!;
+    expect((await orch.createJob(r1, 'small', 1)).ok).toBe(true);
+    const r = await orch.createJob(r2, 'small', 1);
+    expect((r as any).error).toContain('across all rooms');
+  });
+  it('budget above cap rejected', async () => {
+    const { room, orch } = setup(new DeterministicPlanner(), { maxBudget: 5 });
+    expect((await orch.createJob(room, 'small', 6)).ok).toBe(false);
+  });
+});
+
+describe('escrow capacity guard', () => {
+  const identity = { enabled: true, defaultPrice: '1000000000000', resolve: async (n: string) => wp(n.split('.')[0]).identity! };
+  it('fails before planning when allowance is exhausted', async () => {
+    const plan = vi.fn(async () => planFor(['a']));
+    const settlement: any = { enabled: true, reserveEscrow: async () => 'escrow allowance exhausted — operator must re-approve', releaseEscrow: vi.fn(), openJob: vi.fn() };
+    const rooms = new RoomManager(); const room = rooms.create()!;
+    const orch = new Orchestrator(io, rooms, { plan }, identity as any, settlement);
+    const r = await orch.createJob(room, 'x', 1);
+    expect((r as any).error).toContain('re-approve'); expect(plan).not.toHaveBeenCalled(); expect(settlement.openJob).not.toHaveBeenCalled();
+  });
+  it('releases the reservation when the job fails after reserving', async () => {
+    const settlement: any = { enabled: true, reserveEscrow: async () => null, releaseEscrow: vi.fn(), openJob: vi.fn() };
+    const rooms = new RoomManager(); const room = rooms.create()!;
+    const orch = new Orchestrator(io, rooms, { plan: async () => { throw new Error('boom'); } }, identity as any, settlement);
+    expect((await orch.createJob(room, 'x', 1)).ok).toBe(false);
+    expect(settlement.releaseEscrow).toHaveBeenCalledTimes(1);
+  });
+});
