@@ -150,7 +150,21 @@ export const WorkerRegisterSchema = z.object({
   ensName: z.string().max(255).optional(),
   /** Worker-held Tachi payout address (browser-generated key). Published to ENS by the issuer; ENS is then authoritative. */
   payoutAddress: z.string().regex(/^0x[0-9a-fA-F]{40}$/).optional(),
+  /**
+   * Key-ownership proof (DECISIONS #12): BIP-340 Schnorr signature by the worker's Tachi key over
+   * sha256(utf8(workerProofMessage(roomId, nonce, payoutAddress))). `nonce` is the single-use value from
+   * the room:join ack. Server checks evmAddressFromPubKey(pubKey) == payoutAddress (and, for a claimed
+   * ensName, == the ENS-resolved payout address) before issuing a name or accepting a claimed one.
+   */
+  proof: z.object({
+    pubKey: z.string().regex(/^[0-9a-f]{64}$/), // x-only, hex
+    sig: z.string().regex(/^[0-9a-f]{128}$/),
+  }).optional(),
 });
+
+/** Canonical message a worker signs to prove control of its payout key. */
+export const workerProofMessage = (roomId: string, nonce: string, payoutAddress: string) =>
+  `SwarmOS worker key proof v1\nroom:${roomId}\nnonce:${nonce}\npayout:${payoutAddress.toLowerCase()}`;
 
 export const WorkerAvailabilitySchema = z.object({ sharing: z.boolean() });
 
