@@ -17,7 +17,7 @@ import { io } from 'socket.io-client';
 import { renderTile } from '@swarmos/compute';
 
 const BROWSER = process.argv.includes('--browser');
-const PORT = 8791;
+const PORT = Number(process.env.E2E_PORT ?? 8791);
 const EXT = process.argv.find((a) => a.startsWith('--url='))?.slice(6).replace(/\/$/, '');
 const URL_ = EXT ?? `http://localhost:${PORT}`;
 const arg = (k, d) => Number(process.argv.find((a) => a.startsWith(`--${k}=`))?.split('=')[1] ?? d);
