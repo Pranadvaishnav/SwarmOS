@@ -50,7 +50,7 @@ export interface TileRect {
 }
 
 export type TaskState = 'pending' | 'assigned' | 'accepted' | 'rejected';
-export type JobState = 'planning' | 'running' | 'settling' | 'completed' | 'failed' | 'cancelled';
+export type JobState = 'planning' | 'recruiting' | 'running' | 'settling' | 'completed' | 'failed' | 'cancelled';
 export type PaymentState = 'pending' | 'confirmed' | 'failed';
 
 /** Identity of a worker as resolved from ENS (authoritative) — never from client claims. */
@@ -119,6 +119,8 @@ export interface JobPublic {
   startedAt?: number;
   finishedAt?: number;
   metrics?: JobMetrics;
+  /** Present when the agent recruited discoverable devices for this job (DECISIONS #13). */
+  recruitment?: RecruitmentSummary;
 }
 
 export interface JobMetrics {
@@ -171,7 +173,84 @@ export const WorkerAvailabilitySchema = z.object({ sharing: z.boolean() });
 export const JobCreateSchema = z.object({
   prompt: z.string().min(1).max(LIMITS.maxPromptChars),
   budget: z.number().positive().max(LIMITS.maxBudgetUnits),
+  /** Let the agent recruit discoverable devices (default true). Room (QR) workers are always included. */
+  recruit: z.boolean().optional(),
 });
+
+/* ───────────── Discoverable providers & recruitment (DECISIONS #13) ─────────────
+ * Presence (Socket.IO, ephemeral) says a device is online and has opted in.
+ * ENS (Sepolia, persistent) says who it is, what it runs, its price and where it is paid.
+ * A provider is never assigned work without an accepted invitation AND a live ENS + key-proof check.
+ */
+
+/** Proof scope for a provider (no room yet): sign workerProofMessage(providerProofScope(providerId), nonce, payout). */
+export const providerProofScope = (providerId: string) => `provider:${providerId}`;
+
+export const ProviderSetSchema = z.object({
+  available: z.boolean(),
+  label: z.string().min(1).max(32),
+  capabilities: WorkerRegisterSchema.shape.capabilities,
+  payoutAddress: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
+  ensName: z.string().max(255).optional(),
+  proof: WorkerRegisterSchema.shape.proof,
+});
+
+export const RecruitRespondSchema = z.object({
+  invitationId: z.string().regex(/^[a-z0-9-]{6,64}$/),
+  accept: z.boolean(),
+});
+
+/** idle = available & free; invited = one pending invitation; reserved = accepted, joining; busy = in a job. */
+export type ProviderStatus = 'idle' | 'invited' | 'reserved' | 'busy';
+
+/** What other parties may see about a provider. No IP, location, fingerprint or keys. */
+export interface ProviderPublic {
+  providerId: string;
+  label: string;
+  deviceClass: DeviceCapabilities['userAgentClass'];
+  benchItersPerMs: number;
+  maxConcurrent: number;
+  ensName: string | null;
+  identityStatus: WorkerPublic['identityStatus'];
+  eligible: boolean;            // live ENS verdict for mandelbrot-v1 (+ key proof)
+  price: string | null;         // from ENS, base units per GI — never client-supplied
+  payoutAddress: string | null; // from ENS
+  status: ProviderStatus;
+  lastSeen: number;
+}
+
+export type InvitationState = 'pending' | 'accepted' | 'declined' | 'expired' | 'cancelled';
+
+export interface InvitationPublic {
+  invitationId: string;
+  jobId: string;
+  agentName: string;          // requesting agent's ENS name (orchestrator)
+  providerId: string;
+  targetEnsName: string;
+  workload: WorkloadId;
+  description: string;        // e.g. "1024×1024 Mandelbrot, aurora palette"
+  estTiles: number;
+  estGigaIters: number;       // upper bound of pixel-iterations for the planned share, in GI
+  estDurationSec: number | null; // from the device's measured benchmark; null if unknown
+  estReward: string;          // base units; ESTIMATE for the planned share (actual pay = accepted tiles × ENS price)
+  maxConcurrent: number;
+  expiresAt: number;          // epoch ms
+  state: InvitationState;
+  reason?: string;
+}
+
+export interface RecruitmentSummary {
+  discovered: number;  // opted-in, online, eligible providers considered
+  selected: number;    // chosen by the planner
+  invited: number;
+  accepted: number;
+  declined: number;
+  expired: number;
+  cancelled: number;
+  recruited: number;   // actually joined the swarm for this job
+  windowEndsAt: number | null;
+  invitations: InvitationPublic[];
+}
 
 export const TaskProgressSchema = z.object({
   assignmentId: z.string().max(64),
@@ -231,6 +310,9 @@ export const EV = {
   taskAccepted: 'task:accepted',
   taskProgress: 'task:progress',
   taskCompleted: 'task:completed',
+  providerHello: 'provider:hello',       // ack {ok, providerId, nonce}
+  providerSet: 'provider:set',           // ProviderSetSchema; ack {ok, provider}
+  recruitRespond: 'recruit:respond',     // RecruitRespondSchema; ack {ok, state}
   // server → client
   roomState: 'room:state',
   workerJoined: 'worker:joined',
@@ -247,6 +329,13 @@ export const EV = {
   paymentPending: 'payment:pending',
   paymentConfirmed: 'payment:confirmed',
   paymentFailed: 'payment:failed',
+  providerUpdated: 'provider:updated',   // → that provider: ProviderPublic
+  providersDirectory: 'providers:directory', // → owners: { count, providers: ProviderPublic[] } (throttled)
+  recruitInvite: 'recruit:invite',       // → target provider: InvitationPublic
+  recruitClosed: 'recruit:closed',       // → target provider: { invitationId, state, reason? }
+  recruitConfirmed: 'recruit:confirmed', // → provider: { invitationId, roomId, workerId, sessionToken, jobId, state: RoomState }
+  recruitReleased: 'recruit:released',   // → provider: { roomId, jobId, reason } back to available
+  recruitStatus: 'recruit:status',       // → owners: RecruitmentSummary for the job
   error: 'error',
 } as const;
 
