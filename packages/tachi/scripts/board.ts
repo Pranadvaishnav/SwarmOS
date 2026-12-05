@@ -1,8 +1,11 @@
 // Board faucet-sent signet BTC (plain P2TR output paying our x-only key) onto the Tachi VTXO ledger.
 // Flow (from @tachibtc/taurus-vault-core): L1 deposit confirms -> signed TxDeposit (type 4) envelope -> waitForVtxoCommit.
 // Run: npx tsx packages/tachi/scripts/board.ts [coordinator|funder|both] [--dry]
+//  or: npx tsx packages/tachi/scripts/board.ts --key-file=<path> [--dry]   # a browser wallet key exported from My Wallet (64 hex),
+//      kept in a local file you control; the key is never printed or sent anywhere (only the signed deposit is broadcast).
 import { buildTachiTxDeposit, signTachiTx, broadcastTachiTx, vtxoIdFromDeposit, waitForVtxoCommit } from "@tachibtc/taurus-vault-core";
 import { schnorr } from "@noble/curves/secp256k1";
+import { readFileSync } from "node:fs";
 import { client, identity, need, RPC_URL, tb1p } from "./lib.js";
 
 const which = process.argv[2] && !process.argv[2].startsWith("--") ? process.argv[2] : "both";
@@ -18,9 +21,9 @@ async function depositStatus(txid: string, vout: number): Promise<any> {
   return (await fetch(`${RPC_URL}/tachi_depositStatus?txid=${txid}&vout=${vout}`)).json();
 }
 
-async function board(name: string, keyEnv: string) {
-  const priv = Buffer.from(need(keyEnv).slice(2), "hex");
-  const id = identity(need(keyEnv));
+async function board(name: string, keyHex: `0x${string}`) { // keyHex: 0x-prefixed 32-byte hex
+  const priv = Buffer.from(keyHex.slice(2), "hex");
+  const id = identity(keyHex);
   const addr = tb1p(id.pubKey);
   const have = await c.getAddress(id.pubKey);
   console.log(name, "tachi sats before:", have.balance_sat);
@@ -45,6 +48,13 @@ async function board(name: string, keyEnv: string) {
   console.log(name, "tachi sats after:", after.balance_sat, "vtxos:", after.vtxo_count);
 }
 
-if (which === "both" || which === "coordinator") await board("coordinator", "TACHI_COORDINATOR_PRIVATE_KEY");
-if (which === "both" || which === "funder") await board("funder", "TACHI_DEMO_FUNDER_PRIVATE_KEY");
+const keyFile = process.argv.find((a) => a.startsWith("--key-file="))?.slice("--key-file=".length);
+if (keyFile) {
+  const k = readFileSync(keyFile, "utf8").trim().replace(/^0x/, "");
+  if (!/^[0-9a-fA-F]{64}$/.test(k)) { console.error("key file must contain one 64-hex private key"); process.exit(2); }
+  await board("wallet", `0x${k.toLowerCase()}`);
+} else {
+  if (which === "both" || which === "coordinator") await board("coordinator", need("TACHI_COORDINATOR_PRIVATE_KEY"));
+  if (which === "both" || which === "funder") await board("funder", need("TACHI_DEMO_FUNDER_PRIVATE_KEY"));
+}
 void sleep;

@@ -81,9 +81,9 @@ export function WalletPanel({ ensName }: { ensName?: string | null }) {
         <button type="button" className="linkbtn" onClick={() => { void navigator.clipboard?.writeText(fundAddr); setFcopied(true); setTimeout(() => setFcopied(false), 1500); }}>{fcopied ? 'copied' : 'copy address'}</button>
       </div>
       <ol className="note" style={{ paddingLeft: 18, margin: '4px 0' }}>
-        <li>Get Signet BTC from the Tachi Signet faucet and paste the address above. (I could not find an official faucet link in this project's docs or the Tachi SDK, so none is linked here. Ask the Tachi team for it; their faucet is a human, captcha-gated step.)</li>
+        <li>Get Signet BTC from the Tachi Signet faucet and paste the address above. No official faucet link is published in this project's docs or the Tachi SDK, so none is linked here: ask the Tachi team. Their faucet is a human, captcha-gated step.</li>
         <li>Wait for 1 confirmation on Signet (about an hour has been observed).</li>
-        <li>The funds then have to be moved onto the Tachi ledger ("boarding") with a deposit transaction signed by this wallet key. That step is not available inside this page yet. Today it is done with <span className="mono">packages/tachi/scripts/board.ts</span> from the repository (it signs a TxDeposit with fee 2 sats and waits for the VTXO). Until boarding is done, "Signet BTC for fees" above stays at 0 and sending is blocked.</li>
+        <li>The funds then have to be moved onto the Tachi ledger ("boarding") with a deposit transaction signed by this wallet key. That step is not available inside this page yet. On your own computer, export this key (below), save it to a local file, and run <span className="mono">npx tsx packages/tachi/scripts/board.ts --key-file=&lt;file&gt;</span> from the repository. It signs one TxDeposit (fee 2 sats) locally and waits for the VTXO; the key is never sent anywhere. Run it once per deposit and delete the file afterwards. Until boarding is done, "Signet BTC for fees" above stays at 0 and sending is blocked.</li>
         <li>Once it shows sats above, you can send tSWARM below.</li>
       </ol>
       <div className="row" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
