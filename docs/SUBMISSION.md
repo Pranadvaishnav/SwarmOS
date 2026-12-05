@@ -57,7 +57,7 @@ Status key: **Done** = in the repo and backed by evidence. **Pending** = needs a
 | Deployment manifests | Done | `deployments/ens-sepolia.json`, `deployments/ens-permission-demo.json`, `deployments/tachi-signet.json`, `deployments/tachi-signet-smoke.json` |
 | Security threat model, invariants, test results, limitations | Done | SECURITY.md; `tests/security/REPORT.md` (121 PASS, 0 FAIL, 6 INFO) |
 | Payments and ENS boundary regression (P1 to P10 fixed; P11 accepted) | Done. P8 to P10 unit-tested, not exercised on-chain | `tests/security/REPORT.md`; SECURITY.md |
-| Automated tests | Done. Last recorded: 184 pass (`npm test`: 5 + 19 + 6 + 154 across workspaces) | `tests/security/REPORT.md` |
+| Automated tests | Done. Last recorded: 185 pass (`npm test`: 5 + 19 + 6 + 155 across workspaces) | `tests/security/REPORT.md` |
 | Evidence ledger with dated, verified facts | Done | `docs/EVIDENCE.md` |
 | Partner descriptions for the form (ENS and Tachi) | Done | `docs/PARTNERS.md` |
 | Demo walkthrough script (3 to 4 minutes, shot list, checklist) | Done as a script | `docs/DEMO_SCRIPT.md` |

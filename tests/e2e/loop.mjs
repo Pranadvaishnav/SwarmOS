@@ -243,7 +243,12 @@ async function main() {
   if (RECRUIT) {
     console.log('RECRUIT summary:', JSON.stringify({ ...recruitSummary, invitations: recruitSummary?.invitations?.map((i) => [i.targetEnsName, i.state, i.estReward]) }));
     if (!recruitSummary || recruitSummary.recruited < NB || recruitSummary.accepted < NB) fail(`recruitment incomplete: ${JSON.stringify({ ...recruitSummary, invitations: undefined })}`);
-    if (clicked.size < NB) fail(`only ${clicked.size}/${NB} browsers clicked Accept`);
+    // On a public URL, real opted-in devices (not ours) can be discovered and can accept. Only count our own browsers.
+    if (clicked.size < NB) fail(`only ${clicked.size}/${NB} harness browsers clicked Accept (server accepted=${recruitSummary?.accepted}; others may be real devices on the public site)`);
+    const ours = new Set((await Promise.all(browsers.map((b) => b.evalJs(`Object.keys(localStorage).filter(k=>k.startsWith('swarmos.ens.v1.')).map(k=>localStorage.getItem(k)).join(',')`).catch(() => '')))).join(',').split(',').filter(Boolean));
+    const recruitedNames = (recruitSummary?.invitations ?? []).filter((i) => i.state === 'accepted').map((i) => i.targetEnsName);
+    console.log('harness ENS names:', [...ours].join(' '), '| accepted:', recruitedNames.join(' '));
+    for (const n of recruitedNames) if (!ours.has(n)) fail(`accepted device ${n} is not one of this harness's browsers`);
     for (const wid of workerIds) if (!idents.has(wid)) fail(`recruit ${wid} has no ENS identity`);
     if (workerIds.size < NB) fail(`only ${workerIds.size}/${NB} recruits contributed tiles`);
   }

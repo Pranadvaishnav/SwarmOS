@@ -112,3 +112,14 @@ Deployed revision `77ae2af3bdc7e0c20964882636120ebb07d826ba` (/api/version). `lo
 - Architect independent verification: resolve.ts → both names eligible with exactly these payout addresses; verify.ts → both receipts status 1; balances equal the paid amounts.
 - Bug found by the first public run and fixed (77ae2af): a just-recruited device was dispatched tiles before its UI was listening → first tiles hit the 30 s timeout. Server now holds dispatch until the client signals readiness (≤5 s).
 - Public QR regression at 77ae2af: PASS, 64/64, identical image, payouts confirmed. Public wall time varies (27–83 s for 64 tiles at 512²; tile cycle ≈1.2–1.4 s, network/host-bound) vs 2–4 s locally.
+
+## V2 checkpoint — recruitment re-verified on the PUBLIC deployment at 0ee371f (2026-12-05)
+- Deployed revision: `/api/version` → `0ee371f2d25647ded171c9ea89a75b4c08bc8ec7`; Socket.IO polling 200; infra: ENS issuing, Tachi enabled, Gemini `gemini-3.1-flash-lite`.
+- Fix in 0ee371f: a run at b2ed96b cancelled a freshly issued provider at join with "ENS re-verification failed: swarmos.price missing" although it had resolved eligible at discovery (lagging load-balanced Sepolia RPC). Join now re-reads live ENS up to 3× (never overriding a payout mismatch). Regression test fails without the fix, passes with it. That run's other device completed 64/64 and was paid (tx 9a9ca228…5185, status 1).
+- A second run at 0ee371f recruited 2 devices, but the harness saw only one of its own browsers click Accept, and one payout address already held 0.654848 tSWARM. That is consistent with a real opted-in device on the public site being invited alongside the harness. Its payouts were real and verified (e43840bb…7088, af5b291b…dc70, status 1), but the run is not counted as harness evidence. The harness now fails unless every accepted ENS name belongs to one of its own browsers.
+- Counted run (two fresh headless browsers, no QR): discovered 2, selected 2 (Gemini), invited 2, accepted 2 (both harness browsers, names matched), recruited 2; 64/64 tiles, image identical to the local reference; wall 16.6 s.
+  - `browser-fkto-1a4c.swarmos.eth` → 0xF236a18431d57A33D76A50fcF72699a1bF02705F, paid 0.01523712 tSWARM https://signet.tachibtcscan.com/tx/966cc1345db7cab706617b22a755664e447ed2794d2a5ba1d22ba57a613f9af7
+  - `browser-qzdj-eb92.swarmos.eth` → 0x20988788128D2AA96dC7a49769dCb6a9B80d1aF4, paid 0.01622016 tSWARM https://signet.tachibtcscan.com/tx/9f0e518233318e60bee3f65de05742f1f189bd2399bd108404356e99284a25b1
+  - Architect independent verification: resolve.ts → both eligible with exactly these payout addresses; verify.ts → both receipts status 1; balances equal the paid amounts.
+- Physical devices: owner reports all 11 checklist items passed on V2 (recruitment, computation, payments, returning ENS identity). Human-reported; no tx hashes recorded.
+- Tests: `npm test` 185 pass (5 + 19 + 6 + 155); typecheck clean.
