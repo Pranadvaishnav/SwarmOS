@@ -135,6 +135,13 @@ Assets: the coordinator's Tachi key (test funds), the ENS issuer key (test names
 - `worker:leave` stops the device, revokes its in-flight units and reassigns them. Verified units stay paid. Nothing in flight is paid. A recruited device is released (`apps/server/test/leave.test.ts`, unit-tested).
 - No live run of leave is recorded in EVIDENCE.md.
 
+### 24. V3: wallet
+
+- Private keys stay in the browser (`apps/web/src/wallet.ts`); no endpoint accepts a key. The wallet API is read-only (balance, fee outputs, nonce, journaled payouts) and a size-bounded, rate-limited relay for already-signed transactions.
+- Export requires a reveal confirmation; restore validates 32-byte hex, previews the derived address, requires "backed up or balance 0", and keeps the previous key rather than deleting it.
+- ENS name reuse by address happens only after a valid key-ownership proof and a live ENS re-resolution whose payout equals the proven address; otherwise it is refused and nothing is minted.
+- The coordinator never pays a wallet's network fees.
+
 ## Security test result
 
 `node --import tsx tests/security/adversarial.mjs` against a real server with real socket.io clients, run 2026-12-05:

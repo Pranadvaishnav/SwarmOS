@@ -186,6 +186,14 @@ The Tachi explorer documents transaction pages, not address pages, so the links 
 
 **Tachi limitations.** Testnet only. The contract is a generic escrow and payout contract and does not use Bitcoin-native features. The coordinator can pay any address within the budget. Failed transactions still cost gas and nonce. A paid receipt that was journaled as failed is handled by recovery (REPORT.md P8, fixed; unit-tested, not exercised on-chain).
 
+## Wallet
+
+Each device's Tachi key is generated and kept in its own browser; it never reaches the coordinator. **My Wallet** (worker and provider pages) shows the on-chain tSWARM balance and Signet BTC fee funds (read-only `/api/wallet/:pubKey`), the ENS name, a copyable address, confirmed payouts with explorer links, a client-signed send with explicit confirmation, and key backup/restore with confirmations. tSWARM is a testnet token with no monetary value.
+
+Identity persists per key: if a device proves its key but has lost its stored ENS name, the coordinator reuses the name it already issued to that address (re-resolved live; payout must match) instead of minting a new one. A different browser (for example a camera app's built-in browser after scanning a QR code) has a different key; back up and restore to keep one identity. If a key is lost, its funds cannot be recovered through ENS.
+
+**Not verified live:** sending tSWARM. A browser wallet has no Signet BTC for network fees and the coordinator never pays fees, so the send path is unit-tested only.
+
 ## Performance (measured locally)
 
 These are the numbers recorded in the evidence. They are local, on one machine, with headless browsers. The public numbers are listed separately.
