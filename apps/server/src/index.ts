@@ -69,7 +69,7 @@ rooms.infra = () => ({
     : { kind: 'deterministic' as const, model: null },
 });
 console.log('[infra]', JSON.stringify(rooms.infra()));
-const orch = new Orchestrator(io, rooms, planner, identity, settlement);
+const orch = new Orchestrator(io, rooms, planner, identity, settlement, { recruitWaitMs: 60_000 });
 // Owner uploads (images / matrices): HTTP, owner-token auth, in-memory only (see uploads.ts). Mounted before the SPA fallback.
 mountUploadRoute(app, rooms, orch.uploads);
 // Room GC: evict rooms idle (no sockets, nothing in flight) for ROOM_IDLE_MS (default 15 min); never during a job or settlement.

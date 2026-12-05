@@ -20,7 +20,7 @@ import { JobTelemetry } from './telemetry';
 
 /** Where identity progress is reported: a room (workers) or a provider socket (no room). */
 export interface IdCtx { key: string; log: (kind: Parameters<RoomManager['log']>[1], text: string) => void; push: () => void; sync: () => void }
-export interface OrchestratorOpts { replanDebounceMs?: number; maxReplans?: number; now?: () => number; limits?: JobLimitOpts; issueLimits?: { perRoomMax?: number; globalMax?: number }; maxBudget?: number; issueResolveRetryMs?: number; recruit?: RecruitOpts; registry?: ProviderRegistry; recruitReadyHoldMs?: number; uploads?: UploadStore }
+export interface OrchestratorOpts { replanDebounceMs?: number; maxReplans?: number; now?: () => number; limits?: JobLimitOpts; issueLimits?: { perRoomMax?: number; globalMax?: number }; maxBudget?: number; issueResolveRetryMs?: number; recruit?: RecruitOpts; registry?: ProviderRegistry; recruitReadyHoldMs?: number; uploads?: UploadStore; /** wait for an eligible provider when a recruit job finds none (production 60 s; default 0) */ recruitWaitMs?: number }
 const REPLAN_MIN_REMAINING = 0.2;
 
 /** Exact ArrayBuffer of a view (Socket.IO sends it as one binary attachment). */
@@ -683,6 +683,19 @@ export class Orchestrator {
       }
       (run as JobRun & { maxPrice?: bigint }).maxPrice = maxPrice;
       this.log(room, 'think', `budget check passed: worst-case ${formatUnits(worst)} of ${formatUnits(budgetUnits)} tSWARM`);
+    }
+    // Recruit requested but nobody can run it yet (e.g. a provider's ENS name is still being issued): wait a bounded time for an
+    // eligible opted-in device instead of starting with no workers and never inviting anyone. Escrow is not opened yet.
+    const waitMs = this.opts.recruitWaitMs ?? 0;
+    if (recruit && waitMs > 0 && !candidates.length && this.eligibleNow(room).length === 0 && !this.registry.candidates(1, new Set(), [sp.workload]).length) {
+      run.pub.state = 'recruiting';
+      run.pub.recruitment = { discovered: 0, selected: 0, invited: 0, accepted: 0, declined: 0, expired: 0, cancelled: 0, recruited: 0, windowEndsAt: Date.now() + waitMs, invitations: [] };
+      this.pushJob(room);
+      this.log(room, 'discover', `no opted-in device runs ${sp.workload} yet; waiting up to ${Math.round(waitMs / 1000)} s for one (a device counts as soon as its ENS name is issued)`);
+      const t0 = Date.now();
+      while (Date.now() - t0 < waitMs && run.pub.state === 'recruiting' && this.eligibleNow(room).length === 0 && !this.registry.candidates(1, new Set(), [sp.workload]).length) await new Promise((r) => setTimeout(r, 500));
+      if (run.pub.state !== 'recruiting') { release(); return { ok: false, error: 'cancelled while recruiting' }; }
+      run.pub.recruitment.windowEndsAt = null;
     }
     if (recruit && (candidates.length || this.registry.candidates(1, new Set(), [sp.workload]).length)) {
       const out = await this.recruitPhase(room, run, plan, rects, selected, candIds);

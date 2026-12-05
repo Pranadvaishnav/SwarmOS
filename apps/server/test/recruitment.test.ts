@@ -15,7 +15,7 @@ const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 const caps = { cores: 4, userAgentClass: 'desktop' as const, benchItersPerMs: 1000, maxConcurrent: 4 };
 const PRICE = '1000000000000'; // 1e12 / GI
 
-function world(o: { windowMs?: number; recruit?: any; records?: Record<string, any> } = {}) {
+function world(o: { windowMs?: number; recruit?: any; records?: Record<string, any>; recruitWaitMs?: number } = {}) {
   const emitted: { to: string; ev: string; p: any }[] = [];
   const socks = new Map<string, any>();
   const io: any = {
@@ -35,7 +35,7 @@ function world(o: { windowMs?: number; recruit?: any; records?: Record<string, a
     }),
   };
   const rooms = new RoomManager();
-  const orch = new Orchestrator(io, rooms, o.records as any ?? new DeterministicPlanner(), identity, undefined, { issueResolveRetryMs: 0, recruitReadyHoldMs: 0, recruit: { windowMs: o.windowMs ?? 5000, ...(o.recruit ?? {}) }, replanDebounceMs: 0 });
+  const orch = new Orchestrator(io, rooms, o.records as any ?? new DeterministicPlanner(), identity, undefined, { issueResolveRetryMs: 0, recruitReadyHoldMs: 0, recruitWaitMs: o.recruitWaitMs, recruit: { windowMs: o.windowMs ?? 5000, ...(o.recruit ?? {}) }, replanDebounceMs: 0 });
   const room = () => rooms.create()!;
   const owner = (r = room()) => r;
   /** A provider device: hello + (optionally) opt in with a real key proof; waits for identity. */
@@ -95,6 +95,23 @@ describe('providers: presence + identity', () => {
     expect(res.ok).toBe(false); expect(r.workers.has(p.id)).toBe(false);
     expect(w.orch.recruiter.pub(inv.invitationId)).toMatchObject({ state: 'cancelled' });
     expect(w.orch.recruiter.pub(inv.invitationId)!.reason).toContain('ENS re-verification failed');
+  });
+  it('recruit job with no eligible device yet waits (bounded); a provider that becomes eligible mid-wait is invited and computes', async () => {
+    const w = world({ recruitWaitMs: 3000 }); const r = w.owner();
+    const j = startJob(w, r);
+    await tick(300); expect(r.job!.pub.state).toBe('recruiting'); expect(w.emitted.some((e) => e.ev === 'recruit:invite')).toBe(false);
+    const p = await w.provider('s1');                       // opts in (ENS identity issued) while the job waits
+    const inv = await waitInvite(w, 's1'); expect(inv).toBeTruthy();
+    w.orch.providerRespond('s1', inv.invitationId, true);
+    const res = await j; expect(res.ok).toBe(true);
+    expect(r.workers.has(p.id)).toBe(true);
+    for (let i = 0; i < 100 && !assignedTo(w, 's1').length; i++) await tick(5);
+    expect(assignedTo(w, 's1').length).toBeGreaterThan(0);
+  });
+  it('recruit job: no device appears within the bounded wait -> runs with no workers (QR fallback), nothing invited, nothing paid', async () => {
+    const w = world({ recruitWaitMs: 300 }); const r = w.owner();
+    const res = await startJob(w, r); expect(res.ok).toBe(true);
+    expect(w.emitted.some((e) => e.ev === 'recruit:invite')).toBe(false); expect(r.job!.pub.state).toBe('running');
   });
   it('a lagging RPC read at join (fresh subname) is re-read from live ENS; the provider joins once records are visible', async () => {
     const w = world(); const r = w.owner();
