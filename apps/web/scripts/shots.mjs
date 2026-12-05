@@ -31,7 +31,7 @@ async function launch(w, h, mobile) {
     send, ev, goto: (u) => send('Page.navigate', { url: u }),
     waitFor: async (x, label, ms = 60000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await ev(x)) return true; await sleep(150); } console.log('timeout waiting for', label); return false; },
     click: (txt, sel = 'button') => ev(`(()=>{const e=[...document.querySelectorAll('${sel}')].find(b=>b.textContent.includes(${JSON.stringify(txt)})&&!b.disabled);if(e){e.click();return true}return false})()`),
-    shot: async (name, full = false) => { const r = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: full, ...(full ? { fromSurface: true } : {}) }); writeFileSync(path.join(OUT, name), Buffer.from(r.result.data, 'base64')); console.log('saved', name); },
+    shot: async (name, full = false, clip = null) => { const r = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: full, ...(full ? { fromSurface: true } : {}), ...(clip ? { clip } : {}) }); writeFileSync(path.join(OUT, name), Buffer.from(r.result.data, 'base64')); console.log('saved', name); },
   };
   return api;
 }
@@ -64,7 +64,7 @@ for (const [k, [w, h, m]] of Object.entries(sizes)) {
   for (let i = 0; i < 200; i++) {
     const t = await owner.ev(`document.querySelector('.strip')?.textContent ?? ''`);
     const m2 = /Tiles(\d+) \/ (\d+)/.exec(t);
-    if (m2 && +m2[1] > 0 && +m2[1] < +m2[2] && n < 2) { await owner.shot(`v3-owner-running-${k}${n ? '-b' : ''}.png`); n++; await sleep(300); }
+    if (m2 && +m2[1] > 0 && +m2[1] < +m2[2] && n < 2) { await owner.shot(`v3-owner-running-${k}${n ? '-b' : ''}.png`); if (!n) { const rc = JSON.parse(await owner.ev(`(()=>{const r=document.querySelector('.stage').getBoundingClientRect();return JSON.stringify({x:r.x+r.width*0.3,y:r.y+r.height*0.15,width:r.width*0.45,height:r.height*0.55,scale:3})})()`)); await owner.shot(`v3-swarmlet-crop-${k}.png`, false, rc); } if (n) await prov.shot(`v3-worker-computing-${k}.png`); n++; await sleep(300); }
     if (/Job complete/.test(await owner.ev(`document.body.textContent`))) break;
     await sleep(120);
   }

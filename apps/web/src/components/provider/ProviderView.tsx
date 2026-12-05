@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { ProviderPublic } from '@swarmos/shared';
 import { useProvider } from '../../lib/useProvider';
-import { WorkloadConsent } from '../worker/WorkloadConsent';
+import { WorkloadConsent, WORKLOAD_CONSENT_TEXT } from '../worker/WorkloadConsent';
 import { fmtToken, shortHex } from '../../lib/format';
 import { AgentOrb } from '../swarm/AgentOrb';
 import { Spinner } from '../swarm/icons';
@@ -58,13 +58,13 @@ export function ProviderView() {
       </header>
 
       <main className="wmain">
-        <WorkloadConsent value={pv.consent} onSet={pv.setConsent} />
         {!on ? (
           <>
             <div className="intro">
               <h1>Offer computing power</h1>
               <p>Be discoverable to AI agents. An agent can ask to use this device; nothing runs unless you accept each request.</p>
             </div>
+            <WorkloadConsent value={pv.consent} onSet={pv.setConsent} />
             {pv.closed && <div className="banner" role="status">{closedText(pv.closed)} <button className="linkbtn" onClick={pv.dismissClosed}>Dismiss</button></div>}
             {pv.released && <div className="banner" role="status">The agent released your device. {pv.released}</div>}
             {pv.error && <div className="banner bad" role="alert">{pv.error}</div>}
@@ -107,6 +107,10 @@ export function ProviderView() {
               </div>
             </div>
             {pv.payments.length > 0 && <Earned earned={earned} pending={pending} payments={pv.payments} />}
+            <details className="more consent-fold">
+              <summary>Authorized workloads: {(pv.consent ?? []).map((w) => WORKLOAD_CONSENT_TEXT[w]?.name ?? w).join(', ')}</summary>
+              <WorkloadConsent value={pv.consent} onSet={pv.setConsent} />
+            </details>
             <p className="note center">Status from the coordinator: {me ? me.status : 'registering'}. Heartbeats keep you listed; closing this tab removes you.</p>
           </>
         )}

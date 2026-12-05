@@ -7,17 +7,19 @@ const pct = (n: number) => Math.round(n * 100) + '%';
 
 function Replan({ r }: { r: ReplanDiff }) {
   const reduce = useReducedMotion();
+  // Devices joining (nobody dropped) is recruitment, even when existing shares were re-normalised; only a drop is a replan.
+  const recruit = r.kind === 'recruited' || (r.gained.length > 0 && r.lost.length === 0);
   return (
     <motion.div className="replan" role="status" key={r.id}
       initial={reduce ? { opacity: 0 } : { opacity: 0, y: -10, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0 }} transition={{ type: 'spring', stiffness: 260, damping: 24 }}>
-      <div className="replan-head"><span className="replan-mark" aria-hidden /><strong>{r.kind === 'recruited' ? (r.gained.length > 1 ? 'Devices recruited' : 'Device recruited') : 'Agent replanned'}</strong><span className="dim">{plannerLabel({ kind: r.planner, model: r.model ?? null })} · {r.strategy}</span></div>
-      {r.reason && r.kind === 'replanned' && <p className="note">{r.reason.replace(/^replanning \(\d+\/\d+\):\s*/, '')}</p>}
+      <div className="replan-head"><span className="replan-mark" aria-hidden /><strong>{recruit ? (r.gained.length > 1 ? 'Devices recruited' : 'Device recruited') : 'Agent replanned'}</strong><span className="dim">{plannerLabel({ kind: r.planner, model: r.model ?? null })} · {r.strategy}</span></div>
+      {r.reason && !recruit && <p className="note">{r.reason.replace(/^replanning \(\d+\/\d+\):\s*/, '')}</p>}
       <ul className="diff">
-        {r.gained.map((g) => <li key={'g' + g.name} className="up mono">{r.kind === 'recruited' ? `Recruited ${g.name} — ${pct(g.weight)} share` : `+ ${g.name} recruited at ${pct(g.weight)}`}</li>)}
+        {r.gained.map((g) => <li key={'g' + g.name} className="up mono">{recruit ? `Recruited ${g.name} — ${pct(g.weight)} share` : `+ ${g.name} recruited at ${pct(g.weight)}`}</li>)}
         {r.changed.map((c) => <li key={'c' + c.name} className={'mono ' + (c.to > c.from ? 'up' : 'down')}>{c.to > c.from ? '▲' : '▼'} {c.name} {pct(c.from)} → {pct(c.to)}</li>)}
         {r.lost.map((l) => <li key={'l' + l.name} className="down mono">− {l.name} dropped (was {pct(l.weight)})</li>)}
       </ul>
-      {r.kind === 'replanned' && <p className="note">Only recruitment changed. Spec, budget and payout recipients are pinned by the coordinator.</p>}
+      {!recruit && <p className="note">Only recruitment changed. Spec, budget and payout recipients are pinned by the coordinator.</p>}
     </motion.div>
   );
 }
