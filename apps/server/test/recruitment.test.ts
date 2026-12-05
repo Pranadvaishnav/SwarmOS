@@ -35,7 +35,7 @@ function world(o: { windowMs?: number; recruit?: any; records?: Record<string, a
     }),
   };
   const rooms = new RoomManager();
-  const orch = new Orchestrator(io, rooms, o.records as any ?? new DeterministicPlanner(), identity, undefined, { issueResolveRetryMs: 0, recruit: { windowMs: o.windowMs ?? 5000, ...(o.recruit ?? {}) }, replanDebounceMs: 0 });
+  const orch = new Orchestrator(io, rooms, o.records as any ?? new DeterministicPlanner(), identity, undefined, { issueResolveRetryMs: 0, recruitReadyHoldMs: 0, recruit: { windowMs: o.windowMs ?? 5000, ...(o.recruit ?? {}) }, replanDebounceMs: 0 });
   const room = () => rooms.create()!;
   const owner = (r = room()) => r;
   /** A provider device: hello + (optionally) opt in with a real key proof; waits for identity. */

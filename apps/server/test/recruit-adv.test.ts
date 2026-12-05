@@ -38,7 +38,7 @@ function world(o: { windowMs?: number; recruit?: any; limits?: any; settle?: any
   let settlement: any;
   if (o.settle) { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'swrec-')); settlement = new SettlementService(dir, new Journal(dir), { client: o.settle, deployment: { network: 'x', token: '0x' + '1'.repeat(40), settlement: '0x' + '2'.repeat(40), funder: '0x' + '3'.repeat(40), coordinator: '0x' + '4'.repeat(40) } as any }); }
   const rooms = new RoomManager();
-  const orch = new Orchestrator(io, rooms, o.planner ?? new DeterministicPlanner(), identity, settlement, { issueResolveRetryMs: 0, recruit: { windowMs: o.windowMs ?? 5000, ...(o.recruit ?? {}) }, replanDebounceMs: 0, limits: o.limits });
+  const orch = new Orchestrator(io, rooms, o.planner ?? new DeterministicPlanner(), identity, settlement, { issueResolveRetryMs: 0, recruitReadyHoldMs: 0, recruit: { windowMs: o.windowMs ?? 5000, ...(o.recruit ?? {}) }, replanDebounceMs: 0, limits: o.limits });
   async function provider(socketId: string, opt: { bench?: number; claim?: `0x${string}`; proofKey?: ReturnType<typeof mkKey> } = {}) {
     sock(socketId);
     const k = mkKey(); const pk = opt.proofKey ?? k;

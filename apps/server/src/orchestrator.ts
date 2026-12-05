@@ -18,7 +18,7 @@ import { ProviderRegistry, Recruiter, type Provider, type RecruitOpts } from './
 
 /** Where identity progress is reported: a room (workers) or a provider socket (no room). */
 export interface IdCtx { key: string; log: (kind: Parameters<RoomManager['log']>[1], text: string) => void; push: () => void; sync: () => void }
-export interface OrchestratorOpts { replanDebounceMs?: number; maxReplans?: number; now?: () => number; limits?: JobLimitOpts; issueLimits?: { perRoomMax?: number; globalMax?: number }; maxBudget?: number; issueResolveRetryMs?: number; recruit?: RecruitOpts; registry?: ProviderRegistry }
+export interface OrchestratorOpts { replanDebounceMs?: number; maxReplans?: number; now?: () => number; limits?: JobLimitOpts; issueLimits?: { perRoomMax?: number; globalMax?: number }; maxBudget?: number; issueResolveRetryMs?: number; recruit?: RecruitOpts; registry?: ProviderRegistry; recruitReadyHoldMs?: number }
 const REPLAN_MIN_REMAINING = 0.2;
 
 export class Orchestrator {
@@ -68,7 +68,8 @@ export class Orchestrator {
     const maxPrice = (room.job as (JobRun & { maxPrice?: bigint }) | null)?.maxPrice;
     const job = room.job;
     const id = w.pub.workerId;
-    const sharing = w.pub.sharing && this.eligible(w.pub, maxPrice);
+    const held = w.holdUntil !== undefined && Date.now() < w.holdUntil; // recruit's UI not yet listening for task:assigned
+    const sharing = w.pub.sharing && !held && this.eligible(w.pub, maxPrice);
     let maxShare: number | undefined;
     const wt = job?.weights.get(id);
     if (job && wt !== undefined && job.pub.totalTiles > 0) {
@@ -353,6 +354,7 @@ export class Orchestrator {
       if (verdict) { this.recruiter.cancel(id, verdict); this.log(room, 'warn', `${name ?? p.rec.pub.label} not recruited: ${verdict}`); continue; }
       p.rec.pub.identity = fresh;
       p.rec.pub.sharing = true;
+      p.rec.holdUntil = Date.now() + (this.opts.recruitReadyHoldMs ?? 5000); // cleared by the client's worker:availability after recruit:confirmed
       if (!this.rooms.adoptWorker(room, p.rec)) { this.recruiter.cancel(id, 'room full'); continue; }
       p.status = 'busy'; p.roomId = room.id; p.jobId = job.pub.jobId;
       const s = this.sockOp(p.socketId);

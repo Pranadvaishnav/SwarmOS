@@ -173,6 +173,7 @@ io.on('connection', (socket) => {
     if (!p.success) return a({ ok: false, error: 'invalid payload' });
     if (p.data.sharing && x.w.pub.capabilities.benchItersPerMs <= 0) return a({ ok: false, error: 'register with a benchmark first' });
     x.w.pub.sharing = p.data.sharing;
+    x.w.holdUntil = undefined; // client is mounted and listening
     orch.log(x.room, 'discover', `${x.w.pub.label} ${p.data.sharing ? 'is now sharing compute' : 'stopped sharing compute'}`);
     orch.syncWorker(x.room, x.w);
     a({ ok: true });

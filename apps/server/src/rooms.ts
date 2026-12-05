@@ -23,7 +23,7 @@ export interface JobRun {
   replanning?: boolean;
   payees: Map<string, { workerId: string; ensName: string; recipient: `0x${string}`; pricePerGI: bigint; amount: bigint }>;
 }
-export interface WorkerRec { /** key-proof nonce bound to this socket session (issued in the join ack; new on every (re)join) */ nonce?: string; /** identity already established this session (later registers only update caps) */ identityEstablished?: boolean; /** payout address the worker proved control of; ENS re-verification must keep matching it */ provenAddress?: string; /** set when this worker was recruited from the provider registry (DECISIONS #13) */ providerId?: string; /** proof failed: never re-verified into eligibility by name alone */ proofDenied?: boolean; pub: WorkerPublic; socketId: string | null; sessionToken: string; lastSeen: number }
+export interface WorkerRec { /** key-proof nonce bound to this socket session (issued in the join ack; new on every (re)join) */ nonce?: string; /** identity already established this session (later registers only update caps) */ identityEstablished?: boolean; /** payout address the worker proved control of; ENS re-verification must keep matching it */ provenAddress?: string; /** set when this worker was recruited from the provider registry (DECISIONS #13) */ providerId?: string; /** proof failed: never re-verified into eligibility by name alone */ proofDenied?: boolean; /** recruit just joined: no dispatch until its client signals readiness (worker:availability) or this time passes */ holdUntil?: number; pub: WorkerPublic; socketId: string | null; sessionToken: string; lastSeen: number }
 export interface Room {
   id: string; ownerToken: string; createdAt: number;
   workers: Map<string, WorkerRec>;
