@@ -22,11 +22,12 @@ export function Composer({ active, ready, planSummary, extra }: { active: boolea
       <h2 id="h-compose">Task the agent</h2>
       <label className="field">
         <span className="sr-only">Prompt</span>
-        <textarea value={prompt} maxLength={LIMITS.maxPromptChars} rows={3} onChange={(e) => setPrompt(e.target.value)} placeholder="Describe the render in plain language" />
+        <textarea value={prompt} maxLength={LIMITS.maxPromptChars} rows={3} onChange={(e) => setPrompt(e.target.value)} placeholder="Describe the task in plain language" />
       </label>
       <div className="chips" role="group" aria-label="Example prompts">
         {EXAMPLES.map((ex) => <button key={ex} type="button" className="chip" onClick={() => setPrompt(ex)}>{ex}</button>)}
       </div>
+      <p className="supported" aria-label="Supported workloads">Supported: <span>fractal render</span> &middot; <span>image filter</span> &middot; <span>matrix multiply</span> &middot; <span>Monte Carlo π</span></p>
       <div className="row">
         <label className="field inline">
           <span>Max budget</span>
