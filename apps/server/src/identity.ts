@@ -5,8 +5,8 @@
  */
 import { randomBytes } from 'node:crypto';
 import { safeErr } from './errors';
-import { createEnsClient, failedIdentity, type EnsClient } from '@swarmos/ens';
-import { WORKLOAD_MANDELBROT_V1, type ResolvedIdentity } from '@swarmos/shared';
+import { createEnsClient, evaluateIdentity, failedIdentity, type EnsClient } from '@swarmos/ens';
+import { SUPPORTED_WORKLOADS, WORKLOAD_MANDELBROT_V1, type ResolvedIdentity } from '@swarmos/shared';
 
 export interface IssueOutcome { name: string; txHash: string | null; explorerUrl: string | null }
 
@@ -44,7 +44,12 @@ export class IdentityService {
   async resolve(name: string, bypassCache = false): Promise<ResolvedIdentity> {
     if (!this.client) return failedIdentity(name, this.disabledReason ?? 'ENS disabled', 'sepolia', Date.now());
     try {
-      return await this.client.resolveAgent(name, { requiredWorkload: WORKLOAD_MANDELBROT_V1, bypassCache });
+      const id = await this.client.resolveAgent(name, { requiredWorkload: WORKLOAD_MANDELBROT_V1, bypassCache });
+      // V3: a device that advertises only other supported workloads is still a valid worker. Eligibility here means
+      // payout + price + at least one supported workload; per-job workload eligibility is `identity.workloads.includes(job workload)`.
+      const alt = id.workloads.find((w) => (SUPPORTED_WORKLOADS as readonly string[]).includes(w));
+      if (!id.eligible && alt && id.reason?.startsWith('workload "')) return evaluateIdentity(name, { payout: id.payoutAddress, texts: id.records }, alt, 'sepolia', id.resolvedAt);
+      return id;
     } catch (e) {
       return failedIdentity(name, 'resolution error: ' + safeErr(e), 'sepolia', Date.now());
     }
@@ -54,7 +59,7 @@ export class IdentityService {
    * Issue `<label>-<rand>.<parent>` with the worker's own payout address.
    * Serialized: one issuer wallet → one in-flight tx (nonce safety).
    */
-  issue(label: string, payoutAddress: `0x${string}`): Promise<IssueOutcome> {
+  issue(label: string, payoutAddress: `0x${string}`, workloads: readonly string[] = [WORKLOAD_MANDELBROT_V1]): Promise<IssueOutcome> {
     if (!this.client || !this.canIssue) return Promise.reject(new Error(this.disabledReason ?? 'issuer key not configured'));
     const safe = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 16) || 'device';
     const sub = `${safe}-${randomBytes(2).toString('hex')}`;
@@ -64,14 +69,26 @@ export class IdentityService {
         payoutAddress,
         records: {
           payoutAddress,
-          workloads: [WORKLOAD_MANDELBROT_V1],
+          workloads: [...workloads] as (typeof SUPPORTED_WORKLOADS)[number][],
           price: this.defaultPrice,
           role: 'worker',
-          context: 'SwarmOS compute worker: renders mandelbrot-v1 tiles in a browser Web Worker; paid in tSWARM test credit on Tachi Signet.',
+          context: 'SwarmOS compute worker: runs audited, predefined kernels it has consented to (see swarmos.workloads) in a browser Web Worker; paid in tSWARM test credit on Tachi Signet.',
         },
       });
       const last = r.txs[r.txs.length - 1];
       return { name: r.name, txHash: last?.hash ?? null, explorerUrl: last?.explorerUrl ?? null };
+    };
+    const p = this.queue.then(run, run);
+    this.queue = p.catch(() => undefined);
+    return p;
+  }
+
+  /** Consent change for an EXISTING name: writes ONLY the swarmos.workloads text record (never the name, payout or price). Serialized with issue(). */
+  updateWorkloads(name: string, workloads: readonly string[]): Promise<{ txHash: string | null }> {
+    if (!this.client || !this.canIssue) return Promise.reject(new Error(this.disabledReason ?? 'issuer key not configured'));
+    const run = async () => {
+      const r = await this.client!.updateWorkerRecords(name, [...workloads]);
+      return { txHash: r.txs[r.txs.length - 1]?.hash ?? null };
     };
     const p = this.queue.then(run, run);
     this.queue = p.catch(() => undefined);

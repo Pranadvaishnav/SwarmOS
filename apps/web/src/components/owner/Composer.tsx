@@ -9,13 +9,13 @@ const EXAMPLES = [
   'Full Mandelbrot overview, 1080p, mono',
 ];
 
-export function Composer({ active, ready, planSummary }: { active: boolean; ready: boolean; planSummary?: string }) {
+export function Composer({ active, ready, planSummary, extra }: { active: boolean; ready: boolean; planSummary?: string; extra?: { uploadId?: string; shareDataConsent?: boolean } }) {
   const [prompt, setPrompt] = useState(EXAMPLES[0]);
   const [budget, setBudget] = useState(10);
   const [err, setErr] = useState('');
   const submit = () => {
     setErr('');
-    getSocket().emit(EV.jobCreate, { prompt, budget, recruit: true }, (r: { ok: boolean; error?: string }) => { if (!r.ok) setErr(r.error ?? 'failed'); });
+    getSocket().emit(EV.jobCreate, { prompt, budget, recruit: true, ...extra }, (r: { ok: boolean; error?: string }) => { if (!r.ok) setErr(r.error ?? 'failed'); });
   };
   return (
     <section className="panel" aria-labelledby="h-compose">

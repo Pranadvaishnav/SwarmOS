@@ -33,9 +33,9 @@ describe('scheduler', () => {
     const { s } = mk();
     s.upsertWorker(W('a'));
     const [as] = s.pump();
-    const ok = s.complete(as.assignmentId, 'a', good(as.rect));
+    const ok = s.complete(as.assignmentId, 'a', good(as.rect!));
     expect(ok.ok).toBe(true);
-    const dup = s.complete(as.assignmentId, 'a', good(as.rect));
+    const dup = s.complete(as.assignmentId, 'a', good(as.rect!));
     expect(dup).toMatchObject({ ok: false, reason: 'duplicate' });
     expect(s.count('accepted')).toBe(1);
   });
@@ -43,10 +43,10 @@ describe('scheduler', () => {
     const { s } = mk();
     s.upsertWorker(W('a')); s.upsertWorker(W('b'));
     const [as] = s.pump();
-    expect(s.complete('nope', 'a', good(as.rect))).toMatchObject({ ok: false, reason: 'unknown_assignment' });
+    expect(s.complete('nope', 'a', good(as.rect!))).toMatchObject({ ok: false, reason: 'unknown_assignment' });
     const other = as.workerId === 'a' ? 'b' : 'a';
-    expect(s.complete(as.assignmentId, other, good(as.rect))).toMatchObject({ ok: false, reason: 'wrong_worker' });
-    expect(s.complete(as.assignmentId, as.workerId, good(as.rect)).ok).toBe(true);
+    expect(s.complete(as.assignmentId, other, good(as.rect!))).toMatchObject({ ok: false, reason: 'wrong_worker' });
+    expect(s.complete(as.assignmentId, as.workerId, good(as.rect!)).ok).toBe(true);
   });
   it('stale assignment after timeout is rejected and tile is requeued', () => {
     const { s, clock } = mk();
@@ -56,7 +56,7 @@ describe('scheduler', () => {
     const rev = s.tick();
     expect(rev).toHaveLength(1);
     expect(rev[0].reason).toBe('timeout');
-    expect(s.complete(as.assignmentId, 'a', good(as.rect))).toMatchObject({ ok: false, reason: 'stale' });
+    expect(s.complete(as.assignmentId, 'a', good(as.rect!))).toMatchObject({ ok: false, reason: 'stale' });
     const again = s.pump();
     expect(again[0].taskId).toBe(as.taskId);
     expect(again[0].assignmentId).not.toBe(as.assignmentId);
@@ -89,7 +89,7 @@ describe('scheduler', () => {
     const { s } = mk();
     s.upsertWorker(W('a'));
     const [as] = s.pump();
-    const forged = new Uint16Array(as.rect.w * as.rect.h).fill(7);
+    const forged = new Uint16Array(as.rect!.w * as.rect!.h).fill(7);
     expect(s.complete(as.assignmentId, 'a', forged.buffer)).toMatchObject({ ok: false, reason: 'spot_check_failed' });
     // the forging worker is not given that tile again
     expect(s.pump().find((x) => x.taskId === as.taskId)).toBeUndefined();
@@ -97,7 +97,7 @@ describe('scheduler', () => {
   it('completes the whole job', () => {
     const { s } = mk();
     s.upsertWorker(W('a'));
-    for (const a of s.pump()) expect(s.complete(a.assignmentId, 'a', good(a.rect)).ok).toBe(true);
+    for (const a of s.pump()) expect(s.complete(a.assignmentId, 'a', good(a.rect!)).ok).toBe(true);
     expect(s.done).toBe(true);
   });
 });

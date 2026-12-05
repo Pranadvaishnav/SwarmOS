@@ -3,25 +3,25 @@
  * pending -> assigned -> accepted. Assignment ids are single-use.
  */
 import { randomBytes, randomInt } from 'node:crypto';
-import type { MandelbrotSpec, TileRect, TaskState } from '@swarmos/shared';
+import type { TileRect, TaskState, WorkloadSpec, WorkUnit } from '@swarmos/shared';
 import { LIMITS } from '@swarmos/shared';
-import { spotCheck } from '@swarmos/compute';
+import { asRect, kernelOf, toUnit } from '@swarmos/compute';
 
 export const SPOT_CHECK_SAMPLES = 24;
 
 /** recruited (default true) + maxShare (default unlimited): plan-derived gating; tiles assigned or accepted count toward the share. */
 export interface SchedWorker { workerId: string; sharing: boolean; maxConcurrent: number; bench: number; recruited?: boolean; maxShare?: number }
 export interface Task {
-  taskId: string; rect: TileRect; state: TaskState;
+  taskId: string; unit: WorkUnit; /** convenience copy of unit when it is a rect (V2 field) */ rect?: TileRect; state: TaskState;
   assignmentId?: string; workerId?: string; deadline?: number;
   rejections: number; failedWorkers: Set<string>;
 }
-export interface Assignment { taskId: string; assignmentId: string; workerId: string; rect: TileRect; deadline: number }
+export interface Assignment { taskId: string; assignmentId: string; workerId: string; unit: WorkUnit; rect?: TileRect; deadline: number }
 export interface Revoked { taskId: string; assignmentId: string; workerId: string; reason: 'timeout' | 'worker_left' | 'stopped_sharing' }
 
 export type RejectReason = 'unknown_assignment' | 'duplicate' | 'stale' | 'wrong_worker' | 'bad_length' | 'spot_check_failed';
 export type CompleteResult =
-  | { ok: true; task: Task; counts: Uint16Array; workerId: string }
+  | { ok: true; task: Task; result: ArrayBuffer; workerId: string }
   | { ok: false; reason: RejectReason; detail?: string; taskId?: string; workerId?: string };
 
 interface AssignRec { taskId: string; workerId: string; status: 'active' | 'used' | 'revoked' }
@@ -31,17 +31,22 @@ export class Scheduler {
   private workers = new Map<string, SchedWorker>();
   private assignments = new Map<string, AssignRec>();
   constructor(
-    private spec: MandelbrotSpec,
-    rects: TileRect[],
+    private spec: WorkloadSpec,
+    units: (WorkUnit | TileRect)[],
     private now: () => number = Date.now,
     private timeoutMs: number = LIMITS.assignmentTimeoutMs,
     private samples: number = SPOT_CHECK_SAMPLES,
+    /** Reference dataset the verifier recomputes from (image RGBA / matrix pair); null for seeded kernels. */
+    private data: Uint8Array | null = null,
   ) {
-    rects.forEach((rect, i) => {
+    this.kernel = kernelOf(spec); // unknown workload throws: never mapped to another kernel
+    units.map(toUnit).forEach((unit, i) => {
       const taskId = `t${i}`;
-      this.tasks.set(taskId, { taskId, rect, state: 'pending', rejections: 0, failedWorkers: new Set() });
+      const rect = asRect(unit) ?? undefined;
+      this.tasks.set(taskId, { taskId, unit, rect, state: 'pending', rejections: 0, failedWorkers: new Set() });
     });
   }
+  private kernel;
 
   get total() { return this.tasks.size; }
   count(state: TaskState) { let n = 0; for (const t of this.tasks.values()) if (t.state === state) n++; return n; }
@@ -106,7 +111,7 @@ export class Scheduler {
       this.assignments.set(assignmentId, { taskId: t.taskId, workerId: best.workerId, status: 'active' });
       load.set(best.workerId, load.get(best.workerId)! + 1);
       taken.set(best.workerId, (taken.get(best.workerId) ?? 0) + 1);
-      out.push({ taskId: t.taskId, assignmentId, workerId: best.workerId, rect: t.rect, deadline: t.deadline });
+      out.push({ taskId: t.taskId, assignmentId, workerId: best.workerId, unit: t.unit, rect: t.rect, deadline: t.deadline });
     }
     return out;
   }
@@ -126,13 +131,14 @@ export class Scheduler {
       task.state = 'pending'; task.assignmentId = undefined; task.workerId = undefined; task.deadline = undefined;
       return { ok: false, reason, detail, taskId: task.taskId, workerId };
     };
-    const expected = task.rect.w * task.rect.h * 2;
+    const expected = this.kernel.resultBytes(this.spec, task.unit);
     if (buf.byteLength !== expected) return fail('bad_length', `got ${buf.byteLength} bytes, expected ${expected}`);
-    const counts = new Uint16Array(buf);
-    const sc = spotCheck(this.spec, task.rect, counts, this.samples, randomInt(1, 2 ** 31));
-    if (!sc.ok) return fail('spot_check_failed', `${sc.mismatches}/${sc.checked} sampled pixels mismatched`);
+    let sc;
+    try { sc = this.kernel.verify(this.spec, task.unit, this.data, buf, this.samples, randomInt(1, 2 ** 31)); }
+    catch (e) { return fail('spot_check_failed', `verification error: ${(e as Error).message.slice(0, 80)}`); }
+    if (!sc.ok) return fail('spot_check_failed', sc.detail ?? `${sc.mismatches}/${sc.checked} samples mismatched`);
     task.state = 'accepted';
-    return { ok: true, task, counts, workerId };
+    return { ok: true, task, result: buf, workerId };
   }
 
   cancel(): Revoked[] {

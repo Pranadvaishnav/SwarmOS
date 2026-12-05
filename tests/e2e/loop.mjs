@@ -4,6 +4,7 @@
  *   node --import tsx tests/e2e/loop.mjs --browser  # worker = real headless Edge/Chrome via CDP
  *   ... --drop-one   # (browser, >=2 browsers) kill one browser process tree mid-job after it has an accepted tile; job must still complete
  *   ... --recruit    # (browser) AirDrop-style: browsers open the app root, click "Offer computing power" + "Make me available"; the owner creates a job with recruit:true; browsers click Accept
+ *   ... --workload=image|matmul|pi   # V3: run one image-filter / matmul / montecarlo-pi job instead of Mandelbrot (local, deterministic planner; workers consent to it)
  *   node --import tsx tests/e2e/loop.mjs --url=https://host  # target an existing server instead of starting one
  *   node --import tsx tests/e2e/loop.mjs --browser --browsers=2 --size=1024  # N independent browser contexts (separate profiles)
  * Starts the real server (serving apps/web/dist; run `npm run build -w apps/web` first for --browser).
@@ -14,7 +15,7 @@ import { execSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { io } from 'socket.io-client';
-import { renderTile } from '@swarmos/compute';
+import { renderTile, kernelOf, filterRect, assembleImage, assembleMatrix, seededMatrices, multiplyRows, countHits, aggregatePi } from '@swarmos/compute';
 
 const BROWSER = process.argv.includes('--browser');
 const PORT = Number(process.env.E2E_PORT ?? 8791);
@@ -25,6 +26,9 @@ const NB = BROWSER ? arg('browsers', 1) : 0;
 const DROP = process.argv.includes('--drop-one');
 const RECRUIT = process.argv.includes('--recruit');
 const TELEMETRY = process.argv.includes('--telemetry'); // print the server's measured phase timings + per-device contributions
+const WL = process.argv.find((a) => a.startsWith('--workload='))?.slice(11); // image | matmul | pi
+if (WL && !['image', 'matmul', 'pi'].includes(WL)) { console.error('--workload must be image|matmul|pi'); process.exit(2); }
+const CONSENT = WL ? ['mandelbrot-v1', { image: 'image-filter-v1', matmul: 'matmul-v1', pi: 'montecarlo-pi-v1' }[WL]] : ['mandelbrot-v1'];
 const W = arg('size', DROP ? 3072 : 512), H = arg('size', DROP ? 3072 : 512);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const procs = [];
@@ -51,7 +55,7 @@ const emitAck = (s, ev, ...a) => new Promise((res) => s.emit(ev, ...a, res));
 
 async function startServer() {
   if (EXT) { if (!(await fetch(URL_ + '/healthz')).ok) fail('external server unhealthy'); console.log('using existing server', URL_); return; }
-  const p = spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/index.ts'], { env: { ...process.env, PORT: String(PORT), ...(DROP || (RECRUIT && process.argv.includes('--deterministic')) ? { GEMINI_API_KEY: '', ANTHROPIC_API_KEY: '' } : {}) } /* drop-one (and --recruit --deterministic) use the deterministic planner so job size is predictable; --recruit otherwise uses the live LLM planner */, stdio: 'inherit' });
+  const p = spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/index.ts'], { env: { ...process.env, PORT: String(PORT), ...(DROP || WL || (RECRUIT && process.argv.includes('--deterministic')) ? { GEMINI_API_KEY: '', ANTHROPIC_API_KEY: '' } : {}) } /* drop-one (and --recruit --deterministic) use the deterministic planner so job size is predictable; --recruit otherwise uses the live LLM planner */, stdio: 'inherit' });
   procs.push(p);
   for (let i = 0; i < 50; i++) { try { if ((await fetch(URL_ + '/healthz')).ok) return; } catch {} await sleep(200); }
   fail('server did not start');
@@ -61,14 +65,14 @@ function nodeWorker(roomId) {
   const s = io(URL_, { transports: ['websocket'] });
   let done = 0;
   s.on('task:assigned', (t) => {
-    const counts = renderTile(t.spec, t.rect);
-    s.emit('task:completed', { assignmentId: t.assignmentId, computeMs: 1 }, counts.buffer);
+    const out = kernelOf(t.spec).execute(t.spec, t.unit, t.input ? new Uint8Array(t.input) : null);
+    s.emit('task:completed', { assignmentId: t.assignmentId, computeMs: 1 }, out);
     done++;
   });
   s.on('connect', async () => {
     const r = await emitAck(s, 'room:join', { roomId, role: 'worker' });
     if (!r.ok) fail('worker join ' + r.error);
-    await emitAck(s, 'worker:register', { label: 'node-client', capabilities: { cores: 4, userAgentClass: 'desktop', benchItersPerMs: 1000, maxConcurrent: 2 } });
+    await emitAck(s, 'worker:register', { label: 'node-client', workloads: CONSENT, capabilities: { cores: 4, userAgentClass: 'desktop', benchItersPerMs: 1000, maxConcurrent: 2 } });
     await emitAck(s, 'worker:availability', { sharing: true });
   });
   return { s, count: () => done };
@@ -124,6 +128,9 @@ async function launchBrowserWorker(roomId, idx = 0, provide = false) {
   ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } };
   const send = (method, params = {}) => new Promise((res) => { const i = ++id; pending.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
   const evalJs = async (expr) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true })).result?.result?.value;
+  // The device owner's consent is local storage state; seed it BEFORE the app loads (same value the consent checkboxes write).
+  await send('Page.enable');
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('swarm:consent:v1', ${JSON.stringify(JSON.stringify(CONSENT))})` });
   await send('Page.navigate', { url: provide ? `${URL_}/` : `${URL_}/?room=${roomId}` });
   const waitFor = async (expr, label, ms = 30000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await evalJs(expr)) return; await sleep(200); } fail('browser timeout: ' + label); };
   const clickText = (t, sel = 'button') => evalJs(`(()=>{const e=[...document.querySelectorAll('${sel}')].find(b=>b.textContent.includes(${JSON.stringify(t)})&&!b.disabled);if(e){e.click();return true}return false})()`);
@@ -152,11 +159,13 @@ async function main() {
   const tileTimes = []; let jobT0 = 0;
   let assembled = new Uint16Array(W * H); let accepted = 0; const workerIds = new Set(); let spec;
   owner.on('job:planned', (p) => { spec = p.spec; assembled = new Uint16Array(spec.width * spec.height); }); // the planner may choose its own dimensions
+  const unitResults = [];
   owner.on('tile:accepted', (t) => {
-    const b = t.iterations; const c = b instanceof ArrayBuffer ? new Uint16Array(b) : new Uint16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
-    for (let j = 0; j < t.rect.h; j++) assembled.set(c.subarray(j * t.rect.w, (j + 1) * t.rect.w), (t.rect.y + j) * spec.width + t.rect.x);
+    const b = t.result; const ab = b instanceof ArrayBuffer ? b : b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+    unitResults.push({ taskId: t.taskId, unit: t.unit, result: ab });
+    if (!WL) { const c = new Uint16Array(ab); for (let j = 0; j < t.rect.h; j++) assembled.set(c.subarray(j * t.rect.w, (j + 1) * t.rect.w), (t.rect.y + j) * spec.width + t.rect.x); }
     accepted++; workerIds.add(t.workerId); tileTimes.push(Date.now());
-    acceptedRects.push({ workerId: t.workerId, rect: t.rect });
+    acceptedRects.push({ workerId: t.workerId, rect: t.rect ?? t.unit });
     if (DROP && !killed && browsers.length && t.workerId === browsers[0].workerId) {
       killed = true; killedAt = accepted; victim = t.workerId;
       console.log(`DROP-ONE: killing browser of ${victim} after its first accepted tile (${accepted} accepted so far)`);
@@ -168,12 +177,13 @@ async function main() {
   const logs = diagLogs; owner.on('agent:log', (l) => logs.push(l));
   let finalState = null; let latestJob = null; owner.on('job:updated', (j) => { if (j?.state) { finalState = j.state; latestJob = j; } });
 
-  const sharing = new Set();
+  const sharing = new Set(); const consented = new Set();
   const idents = new Map(); const caps = new Map();
   let directory = []; owner.on('providers:directory', (d) => { directory = d.providers; });
   let recruitSummary = null; owner.on('recruit:status', (r) => { recruitSummary = r; });
   owner.on('worker:joined', (w) => { if (w.identity?.eligible) idents.set(w.workerId, w.identity); if (w.capabilities?.benchItersPerMs) caps.set(w.workerId, w.capabilities); });
   owner.on('worker:updated', (w) => {
+    if (WL && w.sharing && w.consent?.includes(CONSENT[1])) consented.add(w.workerId);
     if (w.sharing) sharing.add(w.workerId); else sharing.delete(w.workerId);
     if (w.identity?.eligible) idents.set(w.workerId, w.identity);
     if (w.capabilities?.benchItersPerMs) caps.set(w.workerId, w.capabilities);
@@ -207,6 +217,7 @@ async function main() {
     for (const p of el) console.log('PROVIDER discoverable', p.providerId, p.ensName, 'payout', p.payoutAddress, 'price', p.price, 'bench', Math.round(p.benchItersPerMs), 'status', p.status);
   }
   if (!RECRUIT) for (let i = 0; i < 150 && sharing.size < need; i++) await sleep(100);
+  if (WL && !RECRUIT) { for (let i = 0; i < 100 && consented.size < need; i++) await sleep(100); if (consented.size < need) fail(`only ${consented.size}/${need} workers declared consent for ${CONSENT[1]}`); console.log(`consent: ${consented.size} worker(s) consented to ${CONSENT[1]}`); }
   if (!RECRUIT && sharing.size < need) fail(`only ${sharing.size}/${need} sharing workers appeared`);
   if (infra.ens.enabled && !RECRUIT) { // ENS-gated: wait for live subname issuance + resolution (Sepolia txs, serialized)
     for (let i = 0; i < 2400 && idents.size < need; i++) await sleep(100);
@@ -218,16 +229,40 @@ async function main() {
   let acceptTimer = null; const clicked = new Set();
   if (RECRUIT) acceptTimer = setInterval(() => { browsers.forEach(async (b, i) => { try { if (await b.clickText('Accept')) { if (!clicked.has(i)) console.log(`RECRUIT: browser ${i} clicked Accept`); clicked.add(i); } } catch {} }); }, 400);
   jobT0 = Date.now();
-  const r = await emitAck(owner, 'job:create', { prompt: DROP ? `${W}x${H} seahorse 2000 iterations ember` : RECRUIT ? `${W}x${H} seahorse 600 iterations ember` : `${W}x${H} quick ember`, budget: 5, ...(RECRUIT ? { recruit: true } : {}) });
+  let wlPayload = null; let uploadedRgba = null;
+  if (WL === 'image') { // the owner's image: deterministic synthetic RGBA (gradients + noise), POSTed raw with the owner token
+    const iw = arg('size', 320), ih = Math.round(iw * 0.75); const rgba = Buffer.alloc(iw * ih * 4); let seed = 12345;
+    for (let y = 0; y < ih; y++) for (let x = 0; x < iw; x++) { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; const o = (y * iw + x) * 4; rgba[o] = (x * 255 / iw) | 0; rgba[o + 1] = (y * 255 / ih) | 0; rgba[o + 2] = (seed >>> 24) & 255; rgba[o + 3] = 255 - ((x + y) % 64); }
+    const up = await (await fetch(URL_ + '/api/upload', { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-room-id': room.roomId, 'x-owner-token': room.ownerToken, 'x-upload-kind': 'image-rgba', 'x-width': String(iw), 'x-height': String(ih) }, body: rgba })).json();
+    if (!up.ok) fail('upload: ' + up.error);
+    uploadedRgba = new Uint8Array(rgba); wlPayload = { prompt: 'blur this image', uploadId: up.upload.uploadId, shareDataConsent: true };
+    console.log(`uploaded image ${iw}x${ih} (${up.upload.bytes} bytes, id ${up.upload.uploadId.slice(0, 8)}…)`);
+  } else if (WL === 'matmul') wlPayload = { prompt: 'multiply two 96x96 matrices' };
+  else if (WL === 'pi') wlPayload = { prompt: 'estimate pi with 3 million samples' };
+  const r = await emitAck(owner, 'job:create', wlPayload ? { ...wlPayload, budget: 5, ...(RECRUIT ? { recruit: true } : {}) } : { prompt: DROP ? `${W}x${H} seahorse 2000 iterations ember` : RECRUIT ? `${W}x${H} seahorse 600 iterations ember` : `${W}x${H} quick ember`, budget: 5, ...(RECRUIT ? { recruit: true } : {}) });
   if (!r.ok) fail('job:create ' + r.error);
   const job = await Promise.race([completed, sleep(180000).then(() => null)]);
   if (acceptTimer) clearInterval(acceptTimer);
   if (!job) { for (const l of logs.slice(-25)) console.log('LOG', l.kind + ':', l.text.slice(0, 200)); fail(`timeout; accepted ${accepted}`); }
-  const expected = renderTile(spec, { x: 0, y: 0, w: spec.width, h: spec.height });
-  const identical = expected.every((v, i) => v === assembled[i]);
+  let identical;
+  if (!WL) { const expected = renderTile(spec, { x: 0, y: 0, w: spec.width, h: spec.height }); identical = expected.every((v, i) => v === assembled[i]); }
+  else if (WL === 'image') {
+    const whole = { x: 0, y: 0, w: spec.width, h: spec.height };
+    const ref = filterRect(spec, whole, whole, uploadedRgba); const got = new Uint8Array(assembleImage(spec, unitResults.map((u) => ({ rect: u.unit, result: u.result }))).buffer);
+    identical = ref.length === got.length && ref.every((v, i) => v === got[i]);
+    console.log(`workload image-filter-v1: ${spec.op} ${spec.width}x${spec.height}, tile ${spec.tileSize}`);
+  } else if (WL === 'matmul') {
+    const d = seededMatrices(spec); const x = new Int16Array(d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength));
+    const ref = multiplyRows(x.subarray(0, spec.m * spec.k), x.subarray(spec.m * spec.k), spec.m, spec.k, spec.n); const got = assembleMatrix(spec, unitResults);
+    identical = ref.every((v, i) => v === got[i]); console.log(`workload matmul-v1: ${spec.m}x${spec.k} * ${spec.k}x${spec.n}`);
+  } else {
+    const agg = aggregatePi(unitResults.map((u) => ({ hits: new Uint32Array(u.result)[0], samples: u.unit.samples })));
+    const refHits = unitResults.reduce((n, u) => n + countHits(spec.seed, u.unit.index, u.unit.samples), 0);
+    identical = agg.hits === refHits; console.log(`workload montecarlo-pi-v1: pi ~ ${agg.estimate.toFixed(5)} +/- ${agg.stdError.toFixed(5)} over ${agg.samples} samples`);
+  }
   console.log(`mode: ${BROWSER ? 'REAL BROWSER worker (CDP)' : 'Node-client integration test (NOT a browser)'}`);
   console.log(`tiles accepted ${accepted}/${job.totalTiles}, state ${job.state}, wall ${job.metrics?.wallMs} ms, workers ${workerIds.size}`);
-  console.log('assembled image identical to local full render:', identical);
+  console.log(WL ? `identical to the local reference: ${identical}` : `assembled image identical to local full render: ${identical}`);
   if (tileTimes.length) { const gaps = tileTimes.slice(1).map((t, i) => t - tileTimes[i]).sort((a, b) => b - a); console.log(`timeline: job:create→first tile ${tileTimes[0] - jobT0} ms, first→last tile ${tileTimes.at(-1) - tileTimes[0]} ms, largest gaps ${gaps.slice(0, 5).join(',')} ms`); }
   if (TELEMETRY) {
     // settlement phases arrive after job:completed (job:updated carries them); wait briefly if settlement is on

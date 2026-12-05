@@ -70,7 +70,8 @@ export const CanvasStage = forwardRef<CanvasSink, Props>(function CanvasStage({ 
     },
     tile(t: TileResult) {
       const s = specRef.current, m = main.current; if (!s || !m) return;
-      const counts = toCounts(t.iterations);
+      if (!t.rect) return;
+      const counts = toCounts(t.result);
       if (counts.length !== t.rect.w * t.rect.h) return;
       const img = new ImageData(colorize(counts, s.maxIter, s.palette), t.rect.w, t.rect.h);
       if (reduceRef.current) { m.getContext('2d')!.putImageData(img, t.rect.x, t.rect.y); return; }

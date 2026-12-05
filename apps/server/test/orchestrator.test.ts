@@ -134,7 +134,7 @@ describe('insufficient budget reduction', () => {
     const res = await orch.createJob(room, 'x', 0.000015);
     expect(reduceSpec).toHaveBeenCalledTimes(1);
     expect(res.ok).toBe(true);
-    expect(room.job!.pub.plan!.spec.width).toBe(128);
+    expect((room.job!.pub.plan!.spec as any).width).toBe(128);
   });
   it('still over budget -> fails with reason', async () => {
     const reduceSpec = vi.fn(async () => ({ ...big, maxIter: 4000 }));

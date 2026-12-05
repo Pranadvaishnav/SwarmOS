@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { EV, providerProofScope } from '@swarmos/shared';
-import type { InvitationPublic, InvitationState, PaymentEvent, ProviderPublic, RoomState } from '@swarmos/shared';
+import type { InvitationPublic, InvitationState, PaymentEvent, ProviderPublic, RoomState, WorkloadId } from '@swarmos/shared';
 import { getSocket } from '../socket';
 import { runBenchmark } from '../worker/pool';
+import { loadConsent, saveConsent } from '../worker/task';
 import { loadOrCreateWallet, loadStoredEns, signProof, storeEns } from '../wallet';
 import { upsertPayment } from './useOwnerRoom';
 
@@ -35,6 +36,8 @@ export function useProvider() {
   const [session, setSession] = useState<Session | null>(null);
   const [payments, setPayments] = useState<PaymentEvent[]>([]);
   const [released, setReleased] = useState<string | null>(null);
+  const [consent, setConsentState] = useState<WorkloadId[]>(loadConsent);
+  const consentRef = useRef(consent); consentRef.current = consent;
   const want = useRef(false);        // user wants to be available
   const bench = useRef<number | null>(null);
   const label = useRef('browser');
@@ -51,7 +54,7 @@ export function useProvider() {
       if (!h?.ok || !h.providerId) return setError(h?.error ?? 'could not reach the coordinator');
       const proof = h.nonce ? signProof(providerProofScope(h.providerId), h.nonce) ?? undefined : undefined;
       const ensName = loadStoredEns(wallet.address) ?? undefined;
-      s.emit(EV.providerSet, { available: true, label: label.current, capabilities: caps(bench.current!), payoutAddress: wallet.address, ...(ensName ? { ensName } : {}), ...(proof ? { proof } : {}) },
+      s.emit(EV.providerSet, { available: true, label: label.current, capabilities: caps(bench.current!), payoutAddress: wallet.address, workloads: consentRef.current, ...(ensName ? { ensName } : {}), ...(proof ? { proof } : {}) },
         (r: { ok: boolean; provider?: ProviderPublic; error?: string }) => {
           if (!r?.ok) { setError(r?.error ?? 'could not become available'); setPhase('idle'); want.current = false; return; }
           setError(''); if (r.provider) setMe(r.provider);
@@ -66,6 +69,13 @@ export function useProvider() {
     if (bench.current == null) { setPhase('benchmarking'); bench.current = await runBenchmark(500); }
     setPhase('benchmarking');
     announce();
+  }, [announce]);
+
+  /** Change which workloads this device accepts. Stored locally, sent with provider:set; the server publishes it to ENS (key-proof gated). */
+  const setConsent = useCallback((list: WorkloadId[]) => {
+    const next = list.length ? list : (['mandelbrot-v1'] as WorkloadId[]);
+    saveConsent(next); setConsentState(next); consentRef.current = next;
+    if (want.current && bench.current != null) announce();
   }, [announce]);
 
   const goOffline = useCallback(() => {
@@ -128,5 +138,5 @@ export function useProvider() {
     };
   }, [announce, wallet.address]);
 
-  return { wallet, phase, error, online, me, invite, closed, dismissClosed: () => setClosed(null), session, payments, released, bench: bench.current, goAvailable, goOffline, respond, benchValue: () => bench.current, conc: CONC };
+  return { consent, setConsent, wallet, phase, error, online, me, invite, closed, dismissClosed: () => setClosed(null), session, payments, released, bench: bench.current, goAvailable, goOffline, respond, benchValue: () => bench.current, conc: CONC };
 }

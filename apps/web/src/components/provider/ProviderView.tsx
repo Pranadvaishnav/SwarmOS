@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { ProviderPublic } from '@swarmos/shared';
 import { useProvider } from '../../lib/useProvider';
+import { WorkloadConsent } from '../worker/WorkloadConsent';
 import { fmtToken, shortHex } from '../../lib/format';
 import { AgentOrb } from '../swarm/AgentOrb';
 import { Spinner } from '../swarm/icons';
@@ -57,6 +58,7 @@ export function ProviderView() {
       </header>
 
       <main className="wmain">
+        <WorkloadConsent value={pv.consent} onSet={pv.setConsent} />
         {!on ? (
           <>
             <div className="intro">
@@ -68,7 +70,7 @@ export function ProviderView() {
             {pv.error && <div className="banner bad" role="alert">{pv.error}</div>}
             <section className="panel consent" aria-labelledby="h-prov-consent">
               <h2 id="h-prov-consent">Before you start</h2>
-              <p className="consent-main">While available, only the coordinator and agents with an open task can see your device class, speed and ENS name. Each request shows what it would run and pay, and runs <b>only the built-in Mandelbrot workload</b> in a Web Worker. You can stop being available at any time. You earn test tokens only.</p>
+              <p className="consent-main">While available, only the coordinator and agents with an open task can see your device class, speed and ENS name. Each request shows what it would run and pay, and runs <b>only the audited built-in workloads you ticked above</b> in a Web Worker (never downloaded code). You can stop being available at any time. You earn test tokens only.</p>
               <label className="field">
                 <span className="eyebrow">Device name</span>
                 <input value={name} maxLength={32} onChange={(e) => setName(e.target.value)} placeholder="optional, e.g. my-phone" />

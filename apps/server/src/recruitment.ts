@@ -5,6 +5,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { WORKLOAD_MANDELBROT_V1 } from '@swarmos/shared';
+import type { WorkloadId } from '@swarmos/shared';
 import type { InvitationPublic, InvitationState, ProviderPublic, ProviderStatus, WorkerPublic } from '@swarmos/shared';
 import type { WorkerRec } from './rooms';
 
@@ -60,15 +61,19 @@ export class ProviderRegistry {
     return out;
   }
 
-  eligible(p: Provider): boolean {
+  /** Eligible for `workloads` (any of): device consent for it AND, with ENS on, the live ENS record + key proof. */
+  eligible(p: Provider, workloads: readonly WorkloadId[] = [WORKLOAD_MANDELBROT_V1]): boolean {
     if (!p.available || p.status !== 'idle' || p.rec.pub.capabilities.benchItersPerMs <= 0) return false;
+    const consent = p.rec.pub.consent ?? [WORKLOAD_MANDELBROT_V1];
+    const ok = workloads.filter((w) => consent.includes(w));
+    if (!ok.length) return false;
     if (!this.requireIdentity) return true;
     const id = p.rec.pub.identity;
-    return !!(id?.eligible && id.workloads.includes(WORKLOAD_MANDELBROT_V1) && id.payoutAddress && p.rec.provenAddress);
+    return !!(id?.eligible && ok.some((w) => id.workloads.includes(w)) && id.payoutAddress && p.rec.provenAddress);
   }
   /** Deterministic candidate filter: idle, available, ENS-eligible; fastest first; capped. */
-  candidates(limit = 12, exclude: ReadonlySet<string> = new Set()): Provider[] {
-    return [...this.byId.values()].filter((p) => !exclude.has(p.providerId) && this.eligible(p))
+  candidates(limit = 12, exclude: ReadonlySet<string> = new Set(), workloads: readonly WorkloadId[] = [WORKLOAD_MANDELBROT_V1]): Provider[] {
+    return [...this.byId.values()].filter((p) => !exclude.has(p.providerId) && this.eligible(p, workloads))
       .sort((a, b) => b.rec.pub.capabilities.benchItersPerMs - a.rec.pub.capabilities.benchItersPerMs || a.providerId.localeCompare(b.providerId))
       .slice(0, limit);
   }

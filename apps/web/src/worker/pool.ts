@@ -1,6 +1,7 @@
-import type { MandelbrotSpec, TileRect } from '@swarmos/shared';
+import type { WorkloadSpec, WorkUnit } from '@swarmos/shared';
 
-export interface TileJob { spec: MandelbrotSpec; rect: TileRect }
+/** One unit for a kernel: spec + unit + the exact binary input the server sent (if any). The worker re-validates everything. */
+export interface TileJob { spec: WorkloadSpec; unit: WorkUnit; input?: ArrayBuffer }
 export interface TileDone { buffer: ArrayBuffer; computeMs: number }
 
 const spawn = () => new Worker(new URL('./compute.worker.ts', import.meta.url), { type: 'module' });
@@ -38,7 +39,7 @@ export class WorkerPool {
         else if (d.type === 'error') { cleanup(); reject(new Error(d.error)); }
       };
       w.onerror = (e) => { cleanup(); reject(new Error(e.message)); };
-      w.postMessage({ type: 'render', spec: job.spec, rect: job.rect });
+      w.postMessage({ type: 'run', spec: job.spec, unit: job.unit, input: job.input }, job.input ? [job.input] : []);
     });
   }
 

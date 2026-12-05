@@ -15,12 +15,14 @@ import { StatusStrip } from './StatusStrip';
 import { AgentPanel } from './AgentPanel';
 import { WorkloadBadge } from './WorkloadBadge';
 import { JobSummary } from './JobSummary';
+import { WorkloadInputs } from './WorkloadInputs';
+import { OutputView } from './OutputView';
 
 export function OwnerView({ roomId }: { roomId: string }) {
   const sink = useRef<CanvasSink | null>(null);
   const r = useOwnerRoom(roomId, sink);
   const active = r.job?.state === 'planning' || r.job?.state === 'recruiting' || r.job?.state === 'running';
-  const spec = r.plan?.spec ?? null;
+  const spec = r.plan?.spec.workload === 'mandelbrot-v1' ? r.plan.spec : null;
   const live = r.conn === 'connected';
   const completed = r.job?.state === 'completed';
 
@@ -46,12 +48,14 @@ export function OwnerView({ roomId }: { roomId: string }) {
           <PlanPanel plan={r.job?.plan ?? null} workers={r.workers} replan={r.replan} />
           {r.job && completed && <JobSummary job={r.job} workers={r.workers} payments={r.payments} />}
           <section className={'panel flat out' + (completed ? ' out-done' : '')} aria-labelledby="h-out">
-            <h2 id="h-out">Output {spec && <WorkloadBadge id="mandelbrot-v1" />} {spec && <small className="mono">{spec.width}×{spec.height} · {spec.palette} · {spec.maxIter} iter · {spec.tileSize}px tiles</small>}</h2>
+            <h2 id="h-out">Output {r.plan && <WorkloadBadge id={r.plan.spec.workload} />} {spec && <small className="mono">{spec.width}×{spec.height} · {spec.palette} · {spec.maxIter} iter · {spec.tileSize}px tiles</small>}</h2>
             <CanvasStage ref={sink} spec={spec} done={r.job?.state === 'completed'} />
+            <OutputView output={r.output} />
           </section>
         </div>
         <aside className="col-side">
-          <Composer active={active} ready={live} planSummary={r.plan ? `${r.plan.summary} (${r.plan.planner} planner)` : undefined} />
+          <Composer active={active} ready={live} extra={r.jobExtra} planSummary={r.plan ? `${r.plan.summary} (${r.plan.planner} planner)` : undefined} />
+          <WorkloadInputs api={r} disabled={active} />
           {r.payments.length > 0 && <PaymentsPanel payments={r.payments} infra={r.infra} />}
           <details className="more join-more"><summary>Invite a device directly</summary><JoinPanel roomId={roomId} workerCount={r.workers.length} /></details>
           {r.payments.length === 0 && <PaymentsPanel payments={r.payments} infra={r.infra} />}

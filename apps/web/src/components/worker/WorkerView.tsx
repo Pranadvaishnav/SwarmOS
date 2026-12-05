@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { EV, LIMITS, MandelbrotSpecSchema } from '@swarmos/shared';
+import { EV } from '@swarmos/shared';
 import type { JobPlan, JobPublic, PaymentEvent, RoomState, TaskAssigned, WorkerPublic } from '@swarmos/shared';
 import { colorize } from '@swarmos/compute';
 import { getSocket, store } from '../../socket';
 import { WorkerPool, runBenchmark } from '../../worker/pool';
+import { checkAssignment, loadConsent } from '../../worker/task';
 import { upsertPayment } from '../../lib/useOwnerRoom';
 import { forgetEns, loadOrCreateWallet, loadStoredEns, signProof, storeEns } from '../../wallet';
 import { useWakeLock } from '../../lib/useWakeLock';
@@ -14,6 +15,7 @@ import { Earnings } from './Earnings';
 import { IdentityCard } from './IdentityCard';
 import { LeaveJobButton } from './LeaveJobButton';
 import { MeStrip } from './MeStrip';
+import { WorkloadConsent } from './WorkloadConsent';
 
 const MAX_THUMBS = 8;
 
@@ -56,7 +58,7 @@ export function WorkerView({ roomId, session, bench: sessionBench, onStop }: { r
     const ensName = loadStoredEns(addr) ?? undefined;
     const proof = nonce.current ? signProof(roomId, nonce.current) ?? undefined : undefined; // old server: no nonce, no proof
     if (ensName) setClaimed(ensName);
-    getSocket().emit(EV.workerRegister, { label: l, capabilities: caps(b, c), payoutAddress: addr, ...(ensName ? { ensName } : {}), ...(proof ? { proof } : {}) });
+    getSocket().emit(EV.workerRegister, { label: l, capabilities: caps(b, c), payoutAddress: addr, workloads: loadConsent(), ...(ensName ? { ensName } : {}), ...(proof ? { proof } : {}) });
   };
   // Remember the name issued/verified for THIS wallet so the next session re-claims it instead of minting.
   const meId = me?.identity;
@@ -94,22 +96,26 @@ export function WorkerView({ roomId, session, bench: sessionBench, onStop }: { r
     const patch = (id: string, f: (j: Running) => Running) => setJobs((r) => (r[id] ? { ...r, [id]: f(r[id]) } : r));
     const onAssigned = async (t: TaskAssigned) => {
       if (!sharingRef.current) return;
-      const spec = MandelbrotSpecSchema.safeParse(t.spec);
-      if (!spec.success || t.rect.w > LIMITS.maxTile || t.rect.h > LIMITS.maxTile) return;
+      // Registered kernels only, only workloads this device consented to, exact input length (the worker thread re-checks).
+      const chk = checkAssignment(t, loadConsent());
+      if (!chk.ok) return;
       s.emit(EV.taskAccepted, { assignmentId: t.assignmentId });
       setOrchestrator(t.ownerAgent);
       setJobs((r) => ({ ...r, [t.assignmentId]: { taskId: t.taskId, owner: t.ownerAgent, fraction: 0 } }));
       let lastSent = 0;
       try {
-        const res = await p.run({ spec: spec.data, rect: t.rect }, (f) => {
+        const res = await p.run({ spec: chk.spec, unit: chk.unit, input: chk.input }, (f) => {
           patch(t.assignmentId, (j) => ({ ...j, fraction: f }));
           if (Date.now() - lastSent > 500) { lastSent = Date.now(); s.emit(EV.taskProgress, { assignmentId: t.assignmentId, fraction: f }); }
         });
         s.emit(EV.taskCompleted, { assignmentId: t.assignmentId, computeMs: res.computeMs }, res.buffer);
         setDone((n) => n + 1);
-        const counts = new Uint16Array(res.buffer);
-        const px = counts.length === t.rect.w * t.rect.h ? colorize(counts, spec.data.maxIter, spec.data.palette) : undefined;
-        if (px) setRecent((r) => [{ w: t.rect.w, h: t.rect.h, px }, ...r].slice(0, MAX_THUMBS));
+        if (chk.unit.kind === 'rect') {
+          const { w, h } = chk.unit;
+          const px = chk.spec.workload === 'mandelbrot-v1' ? (res.buffer.byteLength === w * h * 2 ? colorize(new Uint16Array(res.buffer), chk.spec.maxIter, chk.spec.palette) : undefined)
+            : chk.spec.workload === 'image-filter-v1' && res.buffer.byteLength === w * h * 4 ? new Uint8ClampedArray(res.buffer.slice(0)) : undefined;
+          if (px) setRecent((r) => [{ w, h, px: px as Uint8ClampedArray<ArrayBuffer> }, ...r].slice(0, MAX_THUMBS));
+        }
       } catch { /* terminated or failed: server reassigns on timeout/stop */ }
       setJobs((r) => { const { [t.assignmentId]: _x, ...rest } = r; return rest; });
     };
@@ -187,6 +193,7 @@ export function WorkerView({ roomId, session, bench: sessionBench, onStop }: { r
 
         <MeStrip me={me} sharing={sharing} payments={payments} welcomeBack={!!claimed && me?.identity?.ensName === claimed && !!me.identity.eligible} />
 
+        <WorkloadConsent onChange={() => benchRef.current != null && register(benchRef.current, pool.current.max, labelRef.current || 'browser')} />
         <ArrivalCard jobs={jobs} recent={recent} rendered={done} owner={orchestrator} max={conc} />
 
         {!sharing && !session && <ConsentCard ready={status === 'joined'} benching={status === 'benchmarking'} bench={bench} sharing={sharing} conc={conc} label={label}

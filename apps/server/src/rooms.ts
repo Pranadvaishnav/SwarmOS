@@ -1,12 +1,17 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import type { InfraStatus, AgentLogLine, DeviceCapabilities, JobPublic, PaymentEvent, RoomState, WorkerPublic, TileRect } from '@swarmos/shared';
+import type { InfraStatus, AgentLogLine, DeviceCapabilities, JobPublic, PaymentEvent, RoomState, WorkerPublic, TileRect, WorkUnit } from '@swarmos/shared';
 import type { Scheduler } from './scheduler';
 import type { JobTelemetry } from './telemetry';
 
-export interface StoredTile { taskId: string; rect: TileRect; workerId: string; iterations: ArrayBuffer }
+export interface StoredTile { taskId: string; unit: WorkUnit; rect?: TileRect; workerId: string; result: ArrayBuffer }
 export interface JobRun {
   pub: JobPublic;
   sched: Scheduler | null;
+  /** V3: reference dataset (upload copy / seeded matrices) the verifier uses; held in memory for this job only. */
+  data?: Uint8Array | null;
+  workload?: import('@swarmos/shared').WorkloadId;
+  /** Upload facts (no bytes) kept for replans. */
+  upload?: { uploadId: string; kind: import('@swarmos/shared').UploadKind; width?: number; height?: number; m?: number; k?: number; n?: number };
   tiles: Map<string, StoredTile>;
   perWorker: Record<string, { tiles: number; computeMs: number }>;
   /** Job budget in token base units (deterministic ceiling, mirrored on-chain). */
