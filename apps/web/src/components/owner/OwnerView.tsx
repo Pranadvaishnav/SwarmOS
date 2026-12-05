@@ -9,13 +9,14 @@ import { JoinPanel } from './JoinPanel';
 import { AgentLog } from './AgentLog';
 import { PaymentsPanel } from './PaymentsPanel';
 import { InfraChips } from './InfraChips';
+import { RecruitPanel } from './RecruitPanel';
 import { PlanPanel } from './PlanPanel';
 import { StatusStrip } from './StatusStrip';
 
 export function OwnerView({ roomId }: { roomId: string }) {
   const sink = useRef<CanvasSink | null>(null);
   const r = useOwnerRoom(roomId, sink);
-  const active = r.job?.state === 'planning' || r.job?.state === 'running';
+  const active = r.job?.state === 'planning' || r.job?.state === 'recruiting' || r.job?.state === 'running';
   const spec = r.plan?.spec ?? null;
   const live = r.conn === 'connected';
 
@@ -36,6 +37,7 @@ export function OwnerView({ roomId }: { roomId: string }) {
         <div className="col-main">
           <StatusStrip job={r.job} workers={r.workers} />
           <SwarmStage orchestrator={r.orchestrator} workers={r.workers} active={active} ping={r.ping} pulses={r.pulses} onPulseDone={r.dropPulse} plan={r.job?.plan ?? null} planKey={r.planKey} toasts={r.toasts} arrivals={r.arrivals} />
+          <RecruitPanel recruitment={r.recruitment} directory={r.directory} state={r.job?.state} />
           <PlanPanel plan={r.job?.plan ?? null} workers={r.workers} replan={r.replan} />
           <section className="panel flat" aria-labelledby="h-out">
             <h2 id="h-out">Output {spec && <small className="mono">{spec.width}×{spec.height} · {spec.palette} · {spec.maxIter} iter · {spec.tileSize}px tiles</small>}</h2>
@@ -45,7 +47,7 @@ export function OwnerView({ roomId }: { roomId: string }) {
         <aside className="col-side">
           <Composer active={active} ready={live} planSummary={r.plan ? `${r.plan.summary} (${r.plan.planner} planner)` : undefined} />
           {r.payments.length > 0 && <PaymentsPanel payments={r.payments} infra={r.infra} />}
-          <JoinPanel roomId={roomId} workerCount={r.workers.length} />
+          <details className="more join-more"><summary>Invite a device directly</summary><JoinPanel roomId={roomId} workerCount={r.workers.length} /></details>
           {r.payments.length === 0 && <PaymentsPanel payments={r.payments} infra={r.infra} />}
           <AgentLog lines={r.log} />
         </aside>

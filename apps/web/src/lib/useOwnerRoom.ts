@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import { EV } from '@swarmos/shared';
-import type { AgentLogLine, InfraStatus, JobPlan, JobPublic, MandelbrotSpec, PaymentEvent, RoomState, TileResult, WorkerPublic } from '@swarmos/shared';
+import type { AgentLogLine, InfraStatus, JobPlan, JobPublic, MandelbrotSpec, PaymentEvent, ProviderPublic, RecruitmentSummary, RoomState, TileResult, WorkerPublic } from '@swarmos/shared';
 import { getSocket, store } from '../socket';
 
 /** Imperative handle the canvas exposes so tile pixels never go through React state. */
@@ -50,6 +50,8 @@ export function useOwnerRoom(roomId: string, sink: MutableRefObject<CanvasSink |
   const [pulses, setPulses] = useState<Pulse[]>([]);
   const [ping, setPing] = useState(0);
   const [replan, setReplan] = useState<ReplanDiff | null>(null);
+  const [recruitment, setRecruitment] = useState<RecruitmentSummary | null>(null);
+  const [directory, setDirectory] = useState<{ count: number; providers: ProviderPublic[] } | null>(null);
   const [arrivals, setArrivals] = useState<Record<string, number>>({});
   const [planKey, setPlanKey] = useState(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -76,6 +78,7 @@ export function useOwnerRoom(roomId: string, sink: MutableRefObject<CanvasSink |
       setW(st.workers); setJob(st.job); setLog(st.log); setOrchestrator(st.orchestrator); setInfra(st.infra ?? null);
       setPayments(st.payments ?? []);
       logRef.current = st.log;
+      setRecruitment(st.job?.recruitment ?? null);
       if (st.job?.plan) { setPlan(st.job.plan); planRef.current = st.job.plan; }
     };
     const join = () => {
@@ -89,6 +92,7 @@ export function useOwnerRoom(roomId: string, sink: MutableRefObject<CanvasSink |
     // job:updated carries the whole job every time; only an allocation change is a replan.
     const onJobUpdated = (j: JobPublic) => {
       setJob(j);
+      if (j.recruitment) setRecruitment(j.recruitment);
       const prev = planRef.current, next = j.plan;
       if (!next) return;
       planRef.current = next;
@@ -115,10 +119,12 @@ export function useOwnerRoom(roomId: string, sink: MutableRefObject<CanvasSink |
     const onLeft = ({ workerId }: { workerId: string }) => { const g = workersRef.current.find((x) => x.workerId === workerId); if (g) addToast('leave', `${g.identity?.ensName ?? g.label} left`); setW(workersRef.current.filter((x) => x.workerId !== workerId)); };
     const onLog = (l: AgentLogLine) => { logRef.current = [...logRef.current.slice(-299), l]; setLog((ls) => [...ls.slice(-299), l]); setPing((n) => n + 1); };
     const onPay = (p: PaymentEvent) => setPayments((ps) => upsertPayment(ps, p));
+    const onRecruit = (r: RecruitmentSummary) => setRecruitment(r);
+    const onDir = (d: { count: number; providers: ProviderPublic[] }) => setDirectory(d);
     const onDisc = () => setConn((c) => (c === 'error' ? c : 'reconnecting'));
 
     s.on('connect', join); s.on('disconnect', onDisc); s.on('connect_error', onDisc);
-    s.on(EV.roomState, apply);
+    s.on(EV.roomState, apply); s.on(EV.recruitStatus, onRecruit); s.on(EV.providersDirectory, onDir);
     s.on(EV.jobPlanned, onPlanned); s.on(EV.tileAccepted, onTile);
     s.on(EV.workerJoined, onJoined); s.on(EV.workerUpdated, onWorker); s.on(EV.workerLeft, onLeft);
     s.on(EV.jobUpdated, onJobUpdated); s.on(EV.jobCompleted, setJob); s.on(EV.agentLog, onLog);
@@ -126,7 +132,7 @@ export function useOwnerRoom(roomId: string, sink: MutableRefObject<CanvasSink |
     if (s.connected) join();
     return () => {
       s.off('connect', join); s.off('disconnect', onDisc); s.off('connect_error', onDisc);
-      s.off(EV.roomState, apply);
+      s.off(EV.roomState, apply); s.off(EV.recruitStatus, onRecruit); s.off(EV.providersDirectory, onDir);
       s.off(EV.jobPlanned, onPlanned); s.off(EV.tileAccepted, onTile);
       s.off(EV.workerJoined, onJoined); s.off(EV.workerUpdated, onWorker); s.off(EV.workerLeft, onLeft);
       s.off(EV.jobUpdated, onJobUpdated); s.off(EV.jobCompleted, setJob); s.off(EV.agentLog, onLog);
@@ -134,5 +140,5 @@ export function useOwnerRoom(roomId: string, sink: MutableRefObject<CanvasSink |
     };
   }, [roomId, sink, addPulse, addToast]);
 
-  return { infra, conn, error, orchestrator, workers, job, plan, log, payments, pulses, dropPulse, ping, arrivals, replan, planKey, toasts };
+  return { infra, conn, error, orchestrator, workers, job, plan, log, payments, pulses, dropPulse, ping, arrivals, recruitment, directory, replan, planKey, toasts };
 }

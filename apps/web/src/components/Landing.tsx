@@ -24,16 +24,17 @@ export function Landing() {
         <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
           <AgentOrb name="swarmos-orchestrator" active={false} size={120} showLabel={false} />
           <h1>Your agent.<br />A thousand computers.</h1>
-          <p className="lede">An AI agent recruits opted-in phones and laptops over a QR code, runs real Mandelbrot tiles in their browsers, spot-checks every tile, and pays each device in test tokens on Tachi (Bitcoin Signet). Device identity comes from live ENS.</p>
+          <p className="lede">An AI agent asks opted-in phones and laptops to lend compute. Each device accepts or declines; accepted devices run real Mandelbrot tiles in their browsers, the agent spot-checks every tile, and pays in test tokens on Tachi (Bitcoin Signet). Device identity comes from live ENS.</p>
           <div className="row">
-            <button type="button" className="btn primary big" onClick={create} disabled={busy}>{busy ? 'Creating…' : 'Create swarm'}</button>
+            <button type="button" className="btn primary big" onClick={create} disabled={busy}>{busy ? 'Starting…' : 'Start a task'}</button>
+            <a className="btn big" href="#/provide">Offer computing power</a>
             {resume && store.get('swarm:owner:' + resume) && <a className="btn" href={'#/owner/' + resume}>Resume {resume}</a>}
           </div>
           {err && <p className="err-line" role="alert">{err}</p>}
           <ol className="steps">
-            <li><b>1</b> Create a swarm and show the QR</li>
-            <li><b>2</b> Devices scan, consent, and share compute</li>
-            <li><b>3</b> Tell the agent what to render, watch it assemble</li>
+            <li><b>1</b> Describe a render; the agent finds devices that offered compute</li>
+            <li><b>2</b> Each device sees the request and accepts or declines</li>
+            <li><b>3</b> Accepted devices compute tiles, spot-checked and paid in test tokens</li>
           </ol>
           <p className="note">Spot-checks are sampled, not a proof of computation. The coordinator is centralized.</p>
         </motion.div>

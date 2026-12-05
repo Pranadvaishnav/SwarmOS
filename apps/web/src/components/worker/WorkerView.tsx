@@ -16,10 +16,13 @@ import { MeStrip } from './MeStrip';
 
 const MAX_THUMBS = 8;
 
-export function WorkerView({ roomId }: { roomId: string }) {
-  const [status, setStatus] = useState<'connecting' | 'joined' | 'benchmarking' | 'reconnecting' | string>('connecting');
-  const [bench, setBench] = useState<number | null>(null);
-  const [sharing, setSharing] = useState(false);
+export interface WorkerSession { roomId: string; workerId: string; sessionToken: string; state: RoomState }
+
+/** Room (QR) worker, or, with `session`, a provider the server already moved into the room after an accepted invitation. */
+export function WorkerView({ roomId, session, bench: sessionBench, onStop }: { roomId: string; session?: WorkerSession; bench?: number | null; onStop?: () => void }) {
+  const [status, setStatus] = useState<'connecting' | 'joined' | 'benchmarking' | 'reconnecting' | string>(session ? 'joined' : 'connecting');
+  const [bench, setBench] = useState<number | null>(session ? sessionBench ?? null : null);
+  const [sharing, setSharing] = useState(!!session);
   const [conc, setConc] = useState(Math.max(1, Math.min(2, (navigator.hardwareConcurrency || 2) - 1)));
   const [label, setLabel] = useState('');
   const [wake, setWake] = useState(true);
@@ -32,10 +35,10 @@ export function WorkerView({ roomId }: { roomId: string }) {
   const [orchestrator, setOrchestrator] = useState('');
   const [job, setJob] = useState<{ state: JobPublic['state']; plan: JobPlan | null } | null>(null);
   const pool = useRef(new WorkerPool());
-  const sharingRef = useRef(false);
-  const benchRef = useRef<number | null>(null);
+  const sharingRef = useRef(!!session);
+  const benchRef = useRef<number | null>(session ? sessionBench ?? null : null);
   const labelRef = useRef('');
-  const myId = useRef('');
+  const myId = useRef(session?.workerId ?? '');
   const wallet = useRef<ReturnType<typeof loadOrCreateWallet> | null>(null);
   if (!wallet.current) wallet.current = loadOrCreateWallet();
   const wl = useWakeLock(sharing && wake);
@@ -64,6 +67,12 @@ export function WorkerView({ roomId }: { roomId: string }) {
   useEffect(() => {
     const s = getSocket();
     const p = pool.current;
+    const apply = (st: RoomState) => {
+      setOrchestrator(st.orchestrator);
+      setPayments((st.payments ?? []).filter((x) => x.workerId === myId.current));
+      setJob(st.job ? { state: st.job.state, plan: st.job.plan } : null);
+      const mine = st.workers.find((w) => w.workerId === myId.current); if (mine) setMe(mine);
+    };
     const join = () => {
       s.emit(EV.roomJoin, { roomId, role: 'worker', sessionToken: store.get('swarm:session:' + roomId) ?? undefined },
         (r: { ok: boolean; workerId?: string; sessionToken?: string; nonce?: string; state?: RoomState; error?: string }) => {
@@ -71,15 +80,10 @@ export function WorkerView({ roomId }: { roomId: string }) {
           if (r.sessionToken) store.set('swarm:session:' + roomId, r.sessionToken);
           myId.current = r.workerId ?? '';
           nonce.current = r.nonce ?? null;
-          if (r.state) {
-            setOrchestrator(r.state.orchestrator);
-            setPayments((r.state.payments ?? []).filter((x) => x.workerId === myId.current));
-            setJob(r.state.job ? { state: r.state.job.state, plan: r.state.job.plan } : null);
-            const mine = r.state.workers.find((w) => w.workerId === myId.current); if (mine) setMe(mine);
-          }
+          if (r.state) apply(r.state);
           setStatus(benchRef.current != null ? 'joined' : 'joined');
           // after reconnect the server resets sharing; keep UI honest
-          if (sharingRef.current) { sharingRef.current = false; setSharing(false); p.terminateAll(); setJobs({}); }
+          if (sharingRef.current) { sharingRef.current = false; setSharing(false); p.terminateAll(); setJobs({}); if (session) onStop?.(); }
           if (benchRef.current != null) register(benchRef.current, p.max, labelRef.current || 'browser');
         });
     };
@@ -116,7 +120,13 @@ export function WorkerView({ roomId }: { roomId: string }) {
     s.on(EV.workerJoined, onWorker); s.on(EV.workerUpdated, onWorker);
     s.on(EV.paymentPending, onPay); s.on(EV.paymentConfirmed, onPay); s.on(EV.paymentFailed, onPay);
     const hb = setInterval(() => s.emit(EV.workerHeartbeat), 10_000);
-    if (s.connected) join();
+    if (session) {
+      // The server already placed this socket in the room (recruit:confirmed). Consent was the accepted invitation.
+      store.set('swarm:session:' + session.roomId, session.sessionToken);
+      apply(session.state);
+      p.max = conc;
+      s.emit(EV.workerAvailability, { sharing: true });
+    } else if (s.connected) join();
     return () => {
       clearInterval(hb); s.off('connect', join); s.off('disconnect', onDisc);
       s.off(EV.jobUpdated, onJobUpd); s.off(EV.jobPlanned, onPlanned); s.off(EV.taskAssigned, onAssigned); s.off(EV.taskRejected, onRejected);
@@ -147,7 +157,7 @@ export function WorkerView({ roomId }: { roomId: string }) {
     if (benchRef.current != null) register(benchRef.current, c, labelRef.current);
   };
 
-  const active = job?.state === 'running' || job?.state === 'planning';
+  const active = job?.state === 'running' || job?.state === 'planning' || job?.state === 'recruiting';
   const mine = job?.plan?.allocations.find((a) => a.workerId === myId.current && a.weight > 0);
   /** Only states the server told us about: a plan exists and either includes this device or does not. */
   const recruitLine = () => {
@@ -167,7 +177,7 @@ export function WorkerView({ roomId }: { roomId: string }) {
 
       <main className="wmain">
         <div className="intro">
-          <h1>Lend your device to an AI agent</h1>
+          <h1>{session ? 'You are recruited' : 'Lend your device to an AI agent'}</h1>
           <p>{orchestrator ? <>Agent <span className="mono ens">{orchestrator}</span> pays test tokens for spot-checked compute.</> : 'An agent pays test tokens for spot-checked compute.'} {sharing ? 'You can stop anytime.' : 'Nothing starts until you press Start sharing.'}</p>
         </div>
 
@@ -178,7 +188,7 @@ export function WorkerView({ roomId }: { roomId: string }) {
 
         <ArrivalCard jobs={jobs} recent={recent} rendered={done} owner={orchestrator} max={conc} />
 
-        {!sharing && <ConsentCard ready={status === 'joined'} benching={status === 'benchmarking'} bench={bench} sharing={sharing} conc={conc} label={label}
+        {!sharing && !session && <ConsentCard ready={status === 'joined'} benching={status === 'benchmarking'} bench={bench} sharing={sharing} conc={conc} label={label}
           wake={wake} wakeSupported={wl.supported} wakeHeld={wl.held}
           onStart={start} onConc={changeConc} onLabel={setLabel} onWake={setWake} />}
         {sharing && Object.keys(jobs).length === 0 && <p className="recruitline" aria-live="polite">{recruitLine()}</p>}
@@ -187,7 +197,7 @@ export function WorkerView({ roomId }: { roomId: string }) {
           <div className="more-body">
             <IdentityCard me={me} wallet={wallet.current.address} stored={claimed ?? loadStoredEns(wallet.current.address)} onForget={forget} />
             <Earnings me={me} rendered={done} rejected={rejected} payments={payments} />
-            {sharing && <ConsentCard ready benching={false} bench={bench} sharing conc={conc} label={label} wake={wake} wakeSupported={wl.supported} wakeHeld={wl.held}
+            {sharing && !session && <ConsentCard ready benching={false} bench={bench} sharing conc={conc} label={label} wake={wake} wakeSupported={wl.supported} wakeHeld={wl.held}
               onStart={start} onConc={changeConc} onLabel={setLabel} onWake={setWake} />}
           </div>
         </details>
@@ -196,7 +206,7 @@ export function WorkerView({ roomId }: { roomId: string }) {
       {sharing && (
         <div className="stopbar">
           <span className="stopbar-txt"><i aria-hidden />Sharing {conc} tile{conc > 1 ? 's' : ''} at a time</span>
-          <button type="button" className="btn stop" onClick={() => toggle(false)}>Stop sharing</button>
+          <button type="button" className="btn stop" onClick={() => { toggle(false); onStop?.(); }}>{session ? 'Stop and leave' : 'Stop sharing'}</button>
         </div>
       )}
     </div>

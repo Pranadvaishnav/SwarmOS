@@ -15,7 +15,7 @@ export function Composer({ active, ready, planSummary }: { active: boolean; read
   const [err, setErr] = useState('');
   const submit = () => {
     setErr('');
-    getSocket().emit(EV.jobCreate, { prompt, budget }, (r: { ok: boolean; error?: string }) => { if (!r.ok) setErr(r.error ?? 'failed'); });
+    getSocket().emit(EV.jobCreate, { prompt, budget, recruit: true }, (r: { ok: boolean; error?: string }) => { if (!r.ok) setErr(r.error ?? 'failed'); });
   };
   return (
     <section className="panel" aria-labelledby="h-compose">

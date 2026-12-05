@@ -98,8 +98,8 @@ export function SwarmStage({ orchestrator, workers, active, ping, pulses, onPuls
 
       {workers.length === 0 && (
         <div className="stage-empty">
-          <strong>Scan to add a device</strong>
-          <span>Phones and laptops that join appear here as nodes around the agent.</span>
+          <strong>Waiting for devices</strong>
+          <span>Devices that accept the agent&apos;s request appear here as nodes. You can also invite one directly.</span>
         </div>
       )}
     </div>

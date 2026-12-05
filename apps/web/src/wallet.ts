@@ -34,12 +34,12 @@ export function exportWalletKey(): string | null {
   return localStorage.getItem(KEY);
 }
 
-/** Key-ownership proof (DECISIONS #12). Signs in place; the key never leaves this module. */
-export function signProof(roomId: string, nonce: string): { pubKey: string; sig: string } | null {
+/** Key-ownership proof (DECISIONS #12). `scope` is the roomId (workers) or providerProofScope(providerId) (providers). Signs in place; the key never leaves this module. */
+export function signProof(scope: string, nonce: string): { pubKey: string; sig: string } | null {
   const k = localStorage.getItem(KEY);
   if (!k || !/^[0-9a-f]{64}$/.test(k)) return null;
   const w = loadOrCreateWallet();
-  const msg = sha256(new TextEncoder().encode(workerProofMessage(roomId, nonce, w.address)));
+  const msg = sha256(new TextEncoder().encode(workerProofMessage(scope, nonce, w.address)));
   return { pubKey: w.pubKey, sig: hex(schnorr.sign(msg, unhex(k))) };
 }
 
