@@ -10,14 +10,14 @@ function Replan({ r }: { r: ReplanDiff }) {
   return (
     <motion.div className="replan" role="status" key={r.id}
       initial={reduce ? { opacity: 0 } : { opacity: 0, y: -10, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0 }} transition={{ type: 'spring', stiffness: 260, damping: 24 }}>
-      <div className="replan-head"><span className="replan-mark" aria-hidden /><strong>Agent replanned</strong><span className="dim">{plannerLabel({ kind: r.planner, model: r.model ?? null })} · {r.strategy}</span></div>
-      {r.reason && <p className="note">{r.reason.replace(/^replanning \(\d+\/\d+\):\s*/, '')}</p>}
+      <div className="replan-head"><span className="replan-mark" aria-hidden /><strong>{r.kind === 'recruited' ? (r.gained.length > 1 ? 'Devices recruited' : 'Device recruited') : 'Agent replanned'}</strong><span className="dim">{plannerLabel({ kind: r.planner, model: r.model ?? null })} · {r.strategy}</span></div>
+      {r.reason && r.kind === 'replanned' && <p className="note">{r.reason.replace(/^replanning \(\d+\/\d+\):\s*/, '')}</p>}
       <ul className="diff">
-        {r.gained.map((g) => <li key={'g' + g.name} className="up mono">+ {g.name} recruited at {pct(g.weight)}</li>)}
+        {r.gained.map((g) => <li key={'g' + g.name} className="up mono">{r.kind === 'recruited' ? `Recruited ${g.name} — ${pct(g.weight)} share` : `+ ${g.name} recruited at ${pct(g.weight)}`}</li>)}
         {r.changed.map((c) => <li key={'c' + c.name} className={'mono ' + (c.to > c.from ? 'up' : 'down')}>{c.to > c.from ? '▲' : '▼'} {c.name} {pct(c.from)} → {pct(c.to)}</li>)}
         {r.lost.map((l) => <li key={'l' + l.name} className="down mono">− {l.name} dropped (was {pct(l.weight)})</li>)}
       </ul>
-      <p className="note">Only recruitment changed. Spec, budget and payout recipients are pinned by the coordinator.</p>
+      {r.kind === 'replanned' && <p className="note">Only recruitment changed. Spec, budget and payout recipients are pinned by the coordinator.</p>}
     </motion.div>
   );
 }

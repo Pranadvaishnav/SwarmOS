@@ -15,7 +15,7 @@ export interface Toast { id: number; kind: 'join' | 'identity' | 'replan' | 'lea
 
 /** Who gained / lost / changed share between two plans. Derived only from the server's job.plan. */
 export interface ReplanDiff {
-  id: number; at: number; planner: JobPlan['planner']; model?: string; strategy: JobPlan['strategy']; summary: string; reason?: string;
+  id: number; at: number; kind: 'recruited' | 'replanned'; planner: JobPlan['planner']; model?: string; strategy: JobPlan['strategy']; summary: string; reason?: string;
   gained: { name: string; weight: number }[]; lost: { name: string; weight: number }[]; changed: { name: string; from: number; to: number }[];
 }
 
@@ -26,7 +26,9 @@ export function diffPlans(a: JobPlan, b: JobPlan): Omit<ReplanDiff, 'id' | 'at' 
   for (const [id, x] of bm) { const o = am.get(id); if (!o) gained.push({ name: x.ensName, weight: x.weight }); else if (Math.abs(o.weight - x.weight) >= 0.02) changed.push({ name: x.ensName, from: o.weight, to: x.weight }); }
   for (const [id, x] of am) if (!bm.has(id)) lost.push({ name: x.ensName, weight: x.weight });
   if (!gained.length && !lost.length && !changed.length) return null;
-  return { planner: b.planner, model: b.model, strategy: b.strategy, summary: b.summary, gained, lost, changed };
+  // Only newly added workers (or a first allocation) is a recruitment, not a reallocation among existing workers.
+  const kind: ReplanDiff['kind'] = am.size === 0 || (!lost.length && !changed.length) ? 'recruited' : 'replanned';
+  return { kind, planner: b.planner, model: b.model, strategy: b.strategy, summary: b.summary, gained, lost, changed };
 }
 
 export type Conn = 'connecting' | 'connected' | 'reconnecting' | 'error';
@@ -102,7 +104,7 @@ export function useOwnerRoom(roomId: string, sink: MutableRefObject<CanvasSink |
       const reason = [...logRef.current].reverse().find((l) => l.kind === 'think' && l.text.startsWith('replanning'))?.text;
       setPlan(next); setPlanKey((k) => k + 1);
       setReplan({ ...d, id: Date.now(), at: Date.now(), reason });
-      addToast('replan', 'Agent replanned: recruitment updated');
+      addToast('replan', d.kind === 'recruited' ? `Recruited ${d.gained.map((g) => g.name).join(', ')}` : 'Agent replanned: recruitment updated');
     };
     const onTile = (t: TileResult) => { sink.current?.tile(t); addPulse(t.workerId, 'in'); };
     const onJoined = (w: WorkerPublic) => { if (!workersRef.current.some((x) => x.workerId === w.workerId)) addToast('join', `${w.label} joined the swarm`); onWorker(w); };
