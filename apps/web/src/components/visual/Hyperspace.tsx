@@ -16,8 +16,9 @@ export function Hyperspace() {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const cv = ref.current!;
-    const ctx = cv.getContext('2d', { alpha: false })!;
-    let w = 0, h = 0, dpr = 1, raf = 0, last = 0, boost = 0, boostUntil = 0, running = false;
+    const ctx = cv.getContext('2d', { alpha: false });
+    if (!ctx) return; // canvas unsupported: the page works without the backdrop
+    let w = 0, h = 0, dpr = 1, raf = 0, last = 0, boost = 0, boostUntil = 0, running = false, clock = 0;
     let stars: Star[] = [];
     const still = reduced();
     const spawn = (s: Partial<Star> = {}): Star => {
@@ -44,7 +45,9 @@ export function Hyperspace() {
       // translucent clear leaves short motion trails
       ctx.fillStyle = still ? '#08090b' : `rgba(8,9,11,${0.2 - boost * 0.08})`;
       ctx.fillRect(0, 0, w, h);
-      const cx = w * 0.5, cy = h * 0.46, f = Math.max(w, h) * 0.62;
+      // vanishing point drifts very slowly (perspective drift); fixed when motion is reduced
+      clock += dt;
+      const cx = w * 0.5 + (still ? 0 : Math.sin(clock * 0.21) * w * 0.012), cy = h * 0.46 + (still ? 0 : Math.cos(clock * 0.17) * h * 0.01), f = Math.max(w, h) * 0.62;
       for (const s of stars) {
         s.pz = s.z; s.z -= speed * dt;
         if (s.z <= 0.02) Object.assign(s, spawn({ z: 1.05 }));
