@@ -271,7 +271,7 @@ describe('compute, money and release', () => {
     const payee = r.job!.payees.get(a.id)!;
     expect(done).toBe(3);
     const tiles = [...r.job!.tiles.values()].filter((t) => t.workerId === a.id).map((t) => t.rect);
-    expect(payee.amount).toBe(tiles.reduce((s, t) => s + costOf(r.job!.pub.plan!.spec, [t], BigInt(PRICE)), 0n));
+    expect(payee.amount).toBe(tiles.reduce((s, t) => s + costOf(r.job!.pub.plan!.spec, [t!], BigInt(PRICE)), 0n));
     expect(payee.recipient.toLowerCase()).toBe(a.k.addr); // ENS-resolved, proven address
     expect(r.job!.spent).toBeLessThanOrEqual(r.job!.budget);
     expect(r.job!.payees.has(w.orch.registry.get(a.id) ? 'p-other' : 'x')).toBe(false);

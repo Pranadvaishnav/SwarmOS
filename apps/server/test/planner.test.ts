@@ -47,10 +47,16 @@ describe('planner', () => {
     expect(p.planner).toBe('deterministic'); expect(p.summary).toContain('timeout');
   });
   it('out-of-range spec is clamped', async () => {
-    const p = await mk(reply({ ...good, spec: { ...spec, width: 99999, height: 99999, maxIter: 9e9, span: 1e-30, workload: 'rm -rf' } })).plan(input);
+    const p = await mk(reply({ ...good, spec: { ...spec, width: 99999, height: 99999, maxIter: 9e9, span: 1e-30 } })).plan(input);
+    const sp = p.spec as any;
     expect(p.planner).toBe('llm');
-    expect(p.spec.width * p.spec.height).toBeLessThanOrEqual(4096 * 4096);
-    expect(p.spec.maxIter).toBe(20000); expect(p.spec.span).toBe(1e-13); expect(p.spec.workload).toBe('mandelbrot-v1');
+    expect(sp.width * sp.height).toBeLessThanOrEqual(4096 * 4096);
+    expect(sp.maxIter).toBe(20000); expect(sp.span).toBe(1e-13); expect(sp.workload).toBe('mandelbrot-v1');
+  });
+  // V3 changed this V2 case: an unknown workload id is REJECTED (never mapped to mandelbrot) -> LLM proposal discarded, deterministic fallback.
+  it('unknown workload id in the proposal is rejected, not coerced to mandelbrot', async () => {
+    const p = await mk(reply({ ...good, spec: { ...spec, workload: 'rm -rf' } })).plan(input);
+    expect(p.planner).toBe('deterministic'); expect(p.summary).toContain('fallback');
   });
   it('invalid palette -> fallback', async () => {
     const p = await mk(reply({ ...good, spec: { ...spec, palette: 'rainbow' } })).plan(input);

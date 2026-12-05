@@ -76,6 +76,8 @@ export interface EnsClient {
   resolveAgent(name: string, opts: ResolveOptions): Promise<ResolvedIdentity>;
   issueWorkerName(args: { label: string; payoutAddress: Address; records?: AgentRecordsInput }): Promise<IssueResult>;
   updateRecords(name: string, records: AgentRecordsInput): Promise<IssueResult>;
+  /** Consent change: writes ONLY the `swarmos.workloads` text record of an existing worker name (no payout, price, or other record). */
+  updateWorkerRecords(name: string, workloads: string[]): Promise<IssueResult>;
   /** ENSv2 scoped permission: let `operator` edit ONE text key (never addr) on the parent's resolver. */
   grantTextOperator(operator: Address, key: string): Promise<TxResult>;
 }
@@ -166,6 +168,10 @@ export function createEnsClient(cfg: { rpcUrl: string; privateKey?: Hex; parentN
     network: NETWORK, publicClient, walletClient, parentName,
     resolveAgent,
     updateRecords: (name, records) => writeRecords(normalize(name), records),
+    updateWorkerRecords(name, workloads) {
+      if (!Array.isArray(workloads) || workloads.length === 0) throw new Error('at least one workload required');
+      return writeRecords(normalize(name), { workloads: [...new Set(workloads)] }); // toTextRecords rejects unsupported ids
+    },
     async issueWorkerName({ label, payoutAddress, records }) {
       if (!parentName) throw new Error('parentName required to issue names');
       if (!/^[a-z0-9-]{3,32}$/.test(label)) throw new Error('label must match [a-z0-9-]{3,32}');

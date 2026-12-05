@@ -10,15 +10,10 @@
  * Spot-checks are sampled, NOT proof of computation.
  */
 import { z } from 'zod';
-import { MandelbrotSpecSchema, WORKLOAD_MANDELBROT_V1, PALETTES, LIMITS } from './protocol';
-
-export const WORKLOAD_IMAGE_FILTER_V1 = 'image-filter-v1' as const;
-export const WORKLOAD_MATMUL_V1 = 'matmul-v1' as const;
-export const WORKLOAD_MONTECARLO_PI_V1 = 'montecarlo-pi-v1' as const;
-
-/** Every workload id the V3 engine knows. SUPPORTED_WORKLOADS (protocol.ts) lists those actually executable. */
-export const V3_WORKLOADS = [WORKLOAD_MANDELBROT_V1, WORKLOAD_IMAGE_FILTER_V1, WORKLOAD_MATMUL_V1, WORKLOAD_MONTECARLO_PI_V1] as const;
-export type V3WorkloadId = (typeof V3_WORKLOADS)[number];
+import {
+  MandelbrotSpecSchema, WORKLOAD_MANDELBROT_V1, WORKLOAD_IMAGE_FILTER_V1, WORKLOAD_MATMUL_V1, WORKLOAD_MONTECARLO_PI_V1, PALETTES, LIMITS,
+} from './protocol';
+// Workload id constants, V3_WORKLOADS and WorkloadConsentSchema live in protocol.ts (they are needed there at runtime; avoids an import cycle).
 
 /** Hard limits for the V3 workloads. Server AND worker enforce them; the LLM cannot change them. */
 export const WORKLOAD_LIMITS = {
@@ -116,6 +111,14 @@ export type WorkUnit =
   | { kind: 'rows'; r0: number; r1: number }
   | { kind: 'batch'; index: number; samples: number };
 
+/** Strict wire validation of a unit (shape only; kernels check bounds against their spec). */
+const Int = z.number().int().min(0).max(1_000_000_000);
+export const WorkUnitSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('rect'), x: Int, y: Int, w: z.number().int().min(1).max(LIMITS.maxTile), h: z.number().int().min(1).max(LIMITS.maxTile) }).strict(),
+  z.object({ kind: z.literal('rows'), r0: Int, r1: Int }).strict(),
+  z.object({ kind: z.literal('batch'), index: Int, samples: z.number().int().min(1).max(WORKLOAD_LIMITS.maxMcBatch) }).strict(),
+]).refine((u) => u.kind !== 'rows' || (u.r1 > u.r0 && u.r1 - u.r0 <= WORKLOAD_LIMITS.maxMatrixDim), 'bad row range');
+
 /**
  * Binary encodings (little-endian). Input travels with the assignment; result returns with the completion.
  *  mandelbrot-v1     input: none.                                   result: Uint16 counts, w·h.
@@ -140,8 +143,6 @@ export interface UploadInfo {
 
 /* ───────────── Consent ───────────── */
 
-/** Workloads a device consents to run. Sent with worker:register / provider:set; published to ENS `swarmos.workloads`. */
-export const WorkloadConsentSchema = z.array(z.enum(V3_WORKLOADS)).min(1).max(V3_WORKLOADS.length);
 
 /* ───────────── Telemetry (measured, never invented) ───────────── */
 
