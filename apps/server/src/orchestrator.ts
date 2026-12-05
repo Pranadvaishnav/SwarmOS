@@ -1,8 +1,9 @@
 /** Binds scheduler + planner + rooms to Socket.IO emits. */
 import type { Server } from 'socket.io';
-import { EV, LIMITS, MandelbrotSpecSchema, workerProofMessage } from '@swarmos/shared';
-import type { JobPlan, PaymentEvent, TaskAssigned, TileResult, WorkerPublic } from '@swarmos/shared';
-import { partition } from '@swarmos/compute';
+import { EV, LIMITS, MandelbrotSpecSchema, ProviderSetSchema, WORKLOAD_MANDELBROT_V1, providerProofScope, workerProofMessage } from '@swarmos/shared';
+import type { InvitationPublic, JobPlan, PaymentEvent, RecruitmentSummary, TaskAssigned, TileResult, WorkerPublic } from '@swarmos/shared';
+import type { z } from 'zod';
+import { partition, tileCost } from '@swarmos/compute';
 import { failedIdentity } from '@swarmos/ens';
 import type { IdentityService } from './identity';
 import type { SettlementService } from './settlement';
@@ -13,19 +14,31 @@ import type { Planner } from './planner';
 import { verifyKeyProof } from '@swarmos/tachi';
 import { JobLimiter, IssueLimiter, type JobLimitOpts } from './jobLimits';
 import { safeErr } from './errors';
+import { ProviderRegistry, Recruiter, type Provider, type RecruitOpts } from './recruitment';
 
-export interface OrchestratorOpts { replanDebounceMs?: number; maxReplans?: number; now?: () => number; limits?: JobLimitOpts; issueLimits?: { perRoomMax?: number; globalMax?: number }; maxBudget?: number; issueResolveRetryMs?: number }
+/** Where identity progress is reported: a room (workers) or a provider socket (no room). */
+export interface IdCtx { key: string; log: (kind: Parameters<RoomManager['log']>[1], text: string) => void; push: () => void; sync: () => void }
+export interface OrchestratorOpts { replanDebounceMs?: number; maxReplans?: number; now?: () => number; limits?: JobLimitOpts; issueLimits?: { perRoomMax?: number; globalMax?: number }; maxBudget?: number; issueResolveRetryMs?: number; recruit?: RecruitOpts; registry?: ProviderRegistry }
 const REPLAN_MIN_REMAINING = 0.2;
 
 export class Orchestrator {
   constructor(
     private io: Server, private rooms: RoomManager, private planner: Planner,
     private identity?: IdentityService, private settlement?: SettlementService, private opts: OrchestratorOpts = {},
-  ) { this.limiter = new JobLimiter(opts.limits); this.issuer = new IssueLimiter(opts.issueLimits); }
+  ) {
+    this.limiter = new JobLimiter(opts.limits); this.issuer = new IssueLimiter(opts.issueLimits);
+    this.registry = opts.registry ?? new ProviderRegistry();
+    this.registry.requireIdentity = !!identity?.enabled;
+    this.recruiter = new Recruiter(this.registry, (sid, ev, payload) => this.io.to(sid).emit(ev, payload), opts.recruit, (jobId) => this.recruitChanged(jobId));
+  }
+  readonly registry: ProviderRegistry;
+  readonly recruiter: Recruiter;
+  /** jobId -> room, for invitation status fan-out */
+  private recruitRooms = new Map<string, Room>();
   /** True while the room must not be garbage-collected (job active, creating, or settlement in flight). */
   isBusy(room: Room) {
     const st = room.job?.pub.state;
-    return this.creating.has(room.id) || this.settling.has(room.id) || st === 'planning' || st === 'running' || st === 'settling';
+    return this.creating.has(room.id) || this.settling.has(room.id) || st === 'planning' || st === 'recruiting' || st === 'running' || st === 'settling';
   }
   forgetRoom(room: Room) { this.issuer.forget(room.id); if (room.job?.replanTimer) clearTimeout(room.job.replanTimer); }
   private limiter: JobLimiter;
@@ -153,23 +166,38 @@ export class Orchestrator {
    * later registers only update label/capabilities and never re-issue, re-resolve or downgrade identity.
    */
   async registerIdentity(room: Room, w: WorkerRec, data: { ensName?: string; payoutAddress?: string; proof?: { pubKey: string; sig: string } }) {
+    await this.registerIdentityIn(this.roomCtx(room, w), room.id, w, data);
+  }
+  /** Shared by room workers (scope = roomId) and providers (scope = providerProofScope(providerId)). */
+  async registerIdentityIn(ctx: IdCtx, scope: string, w: WorkerRec, data: { ensName?: string; payoutAddress?: string; proof?: { pubKey: string; sig: string } }) {
     if (!this.identity?.enabled || w.identityEstablished) return;
     const proofOk = !!(w.nonce && data.proof && data.payoutAddress &&
-      verifyKeyProof(workerProofMessage(room.id, w.nonce, data.payoutAddress), data.proof, data.payoutAddress));
+      verifyKeyProof(workerProofMessage(scope, w.nonce, data.payoutAddress), data.proof, data.payoutAddress));
     if (proofOk) w.identityEstablished = true;
-    await this.establishIdentity(room, w, { ensName: data.ensName, payoutAddress: data.payoutAddress as `0x${string}` | undefined, proofOk });
+    await this.establishCore(ctx, w, { ensName: data.ensName, payoutAddress: data.payoutAddress as `0x${string}` | undefined, proofOk });
   }
+  private roomCtx(room: Room, w: WorkerRec): IdCtx {
+    return {
+      key: room.id,
+      log: (k, t) => this.log(room, k, t), push: () => this.pushWorker(room, w),
+      sync: () => { if (room.workers.get(w.pub.workerId) === w) this.syncWorker(room, w); },
+    };
+  }
+
 
   /** Resolve (or issue, then resolve) a worker's ENS identity. Never blocks the socket handler. */
   async establishIdentity(room: Room, w: WorkerRec, claim: { ensName?: string; payoutAddress?: `0x${string}`; proofOk?: boolean }) {
+    await this.establishCore(this.roomCtx(room, w), w, claim);
+  }
+  async establishCore(ctx: IdCtx, w: WorkerRec, claim: { ensName?: string; payoutAddress?: `0x${string}`; proofOk?: boolean }) {
     const ids = this.identity;
     if (!ids?.enabled) return;
     if (w.pub.identityStatus === 'issuing' || w.pub.identityStatus === 'resolving') return;
     const deny = (ensName: string, reason: string) => {
       w.pub.identity = { ensName, payoutAddress: null, workloads: [], price: null, endpoint: null, resolvedAt: Date.now(), network: 'sepolia', eligible: false, reason, records: {} };
       w.pub.identityStatus = 'failed'; w.proofDenied = true;
-      this.log(room, 'warn', `${w.pub.label}: ${reason} (not eligible for payment)`);
-      if (room.workers.get(w.pub.workerId) === w) this.syncWorker(room, w);
+      ctx.log('warn', `${w.pub.label}: ${reason} (not eligible for payment)`);
+      ctx.sync();
     };
     // DECISIONS #12: no name is issued or accepted without proof of control of the payout key.
     if (!claim.proofOk || !claim.payoutAddress) return deny(claim.ensName ?? w.pub.label, 'payout key proof missing/invalid');
@@ -179,21 +207,21 @@ export class Orchestrator {
     const returning = !!name;
     try {
       if (!name && claim.payoutAddress && ids.canIssue) {
-        if (!this.issuer.take(room.id)) {
+        if (!this.issuer.take(ctx.key)) {
           w.pub.identity = { ensName: w.pub.label, payoutAddress: null, workloads: [], price: null, endpoint: null, resolvedAt: Date.now(), network: 'sepolia', eligible: false, reason: 'identity unavailable — issuance limit reached', records: {} };
           w.pub.identityStatus = 'failed';
-          this.log(room, 'warn', `ENS issuance limit reached: ${w.pub.label} registered without a fresh name (not eligible for payment)`);
-          this.syncWorker(room, w);
+          ctx.log('warn', `ENS issuance limit reached: ${w.pub.label} registered without a fresh name (not eligible for payment)`);
+          ctx.sync();
           return;
         }
-        w.pub.identityStatus = 'issuing'; this.pushWorker(room, w);
-        this.log(room, 'identity', `minting ENS identity for ${w.pub.label} under ${ids.parent} (Sepolia)…`);
+        w.pub.identityStatus = 'issuing'; ctx.push();
+        ctx.log('identity', `minting ENS identity for ${w.pub.label} under ${ids.parent} (Sepolia)…`);
         const out = await ids.issue(w.pub.label, claim.payoutAddress);
         name = out.name;
-        this.log(room, 'identity', `issued ${out.name}${out.txHash ? ` — tx ${out.txHash} https://sepolia.etherscan.io/tx/${out.txHash}` : ''}`);
+        ctx.log('identity', `issued ${out.name}${out.txHash ? ` — tx ${out.txHash} https://sepolia.etherscan.io/tx/${out.txHash}` : ''}`);
       }
-      if (!name) { w.pub.identityStatus = 'none'; this.pushWorker(room, w); return; }
-      w.pub.identityStatus = 'resolving'; this.pushWorker(room, w);
+      if (!name) { w.pub.identityStatus = 'none'; ctx.push(); return; }
+      w.pub.identityStatus = 'resolving'; ctx.push();
       let id = await ids.resolve(name, true);
       // Read-after-write: right after issuance a load-balanced RPC node may not yet serve the new records.
       // Retry briefly (fresh names only); the records are authoritative once visible.
@@ -205,21 +233,155 @@ export class Orchestrator {
         // The proven key is not the one this name pays: refuse (no mint, no impersonation of someone else's name).
         w.pub.identity = { ...id, eligible: false, reason: 'ENS ownership proof failed' };
         w.pub.identityStatus = 'failed'; w.proofDenied = true;
-        this.log(room, 'warn', `${name}: ENS ownership proof failed — resolved payout address differs from the key this worker proved`);
-        this.syncWorker(room, w);
+        ctx.log('warn', `${name}: ENS ownership proof failed — resolved payout address differs from the key this worker proved`);
+        ctx.sync();
         return;
       }
-      if (returning && id.eligible) this.log(room, 'identity', `re-verified returning worker ${name} (key proof ok)`);
+      if (returning && id.eligible) ctx.log('identity', `re-verified returning worker ${name} (key proof ok)`);
       w.pub.identity = id;
       w.pub.identityStatus = id.eligible ? 'resolved' : 'failed';
-      this.log(room, 'identity', id.eligible
+      ctx.log('identity', id.eligible
         ? `resolved ${name} via ENS: workloads=${id.workloads.join(',')}, price=${formatUnits(parsePrice(id.price) ?? 0n)} tSWARM/GI, payout ${id.payoutAddress?.slice(0, 10)}…`
         : `${name} is NOT eligible: ${id.reason}`);
     } catch (e) {
       w.pub.identityStatus = 'failed';
-      this.log(room, 'warn', `identity for ${w.pub.label} failed: ${safeErr(e)}`);
+      ctx.log('warn', `identity for ${w.pub.label} failed: ${safeErr(e)}`);
     }
-    if (room.workers.get(w.pub.workerId) === w) this.syncWorker(room, w);
+    ctx.sync();
+  }
+
+
+  /* ───────────── Discoverable providers + recruitment (DECISIONS #13) ───────────── */
+  private sockOp(socketId: string | null) { return socketId ? (this.io as unknown as { sockets?: { sockets?: Map<string, any> } }).sockets?.sockets?.get(socketId) : undefined; }
+  private provCtx(p: Provider): IdCtx {
+    return {
+      key: 'provider:' + p.providerId,
+      log: (kind, text) => this.io.to(p.socketId).emit(EV.agentLog, { t: Date.now(), kind, text }),
+      push: () => this.providerPush(p),
+      sync: () => this.providerPush(p),
+    };
+  }
+  private providerPush(p: Provider) { if (this.registry.get(p.providerId) === p) this.io.to(p.socketId).emit(EV.providerUpdated, this.registry.public(p)); this.registry.onChange?.(); }
+
+  providerHello(socketId: string) { return this.registry.hello(socketId); }
+  /** provider:set — opt in/out and (re)declare capabilities; identity is established once per session via the same code as room workers. */
+  providerSet(socketId: string, data: z.infer<typeof ProviderSetSchema>): { ok: true; provider: unknown } | { ok: false; error: string } {
+    const p = this.registry.bySocket(socketId);
+    if (!p) return { ok: false, error: 'say provider:hello first' };
+    if (data.available && data.capabilities.benchItersPerMs <= 0) return { ok: false, error: 'run the benchmark before offering compute' };
+    p.rec.pub.label = data.label; p.rec.pub.capabilities = data.capabilities; this.registry.touch(socketId);
+    if (!data.available) {
+      p.available = false; p.rec.pub.sharing = false;
+      this.recruiter.providerGone(p, 'device turned availability off'); // pending invitation is declined immediately
+      if (p.status === 'invited' || p.status === 'reserved') this.registry.setIdle(p);
+    } else if (!p.available) {
+      p.available = true; // availability is presence only; eligibility comes from ENS + proof
+    }
+    this.registry.onChange?.();
+    if (data.available && p.rec.pub.identityStatus !== 'issuing' && p.rec.pub.identityStatus !== 'resolving') {
+      void this.registerIdentityIn(this.provCtx(p), providerProofScope(p.providerId), p.rec, { ensName: data.ensName, payoutAddress: data.payoutAddress, proof: data.proof })
+        .then(() => this.providerPush(p));
+    }
+    return { ok: true, provider: this.registry.public(p) };
+  }
+  providerRespond(socketId: string, invitationId: string, accept: boolean) { return this.recruiter.respond(socketId, invitationId, accept); }
+  /** Socket gone or heartbeat stale: remove presence; pending invitations are declined. A recruited worker's loss is handled by workerLeft. */
+  providerGone(socketId: string, reason = 'device disconnected') {
+    const p = this.registry.remove(socketId);
+    if (p) this.recruiter.providerGone(p, reason);
+  }
+  sweepProviders() { for (const p of this.registry.sweep()) this.recruiter.providerGone(p, 'heartbeat lost'); }
+
+  private recruitChanged(jobId: string) {
+    const room = this.recruitRooms.get(jobId); const job = room?.job;
+    if (!room || !job || job.pub.jobId !== jobId || !job.pub.recruitment) return;
+    this.refreshSummary(room, job);
+  }
+  private refreshSummary(room: Room, job: JobRun) {
+    const r = job.pub.recruitment!;
+    const invs = (job as JobRun & { invIds?: string[] }).invIds ?? [];
+    r.invitations = invs.map((id) => this.recruiter.pub(id)).filter((x): x is InvitationPublic => !!x).map((x) => ({ ...x }));
+    const n = (st: string) => r.invitations.filter((x) => x.state === st).length;
+    r.invited = r.invitations.length; r.accepted = n('accepted'); r.declined = n('declined'); r.expired = n('expired'); r.cancelled = n('cancelled');
+    this.toOwner(room, EV.recruitStatus, r);
+    this.pushJob(room);
+  }
+  private invDesc(spec: { width: number; height: number; palette: string }) { return `${spec.width}×${spec.height} Mandelbrot, ${spec.palette} palette`; }
+
+  /** Invite providers (state machine in Recruiter). Returns the created invitation ids. */
+  private inviteRound(room: Room, job: JobRun, plan: JobPlan, rects: ReturnType<typeof partition>, picks: { p: Provider; weight: number; why: string }[]): string[] {
+    const spec = plan.spec;
+    let total = 0; for (const r of rects) total += tileCost(spec, r);
+    const ids: string[] = [];
+    const wsum = picks.reduce((s, x) => s + x.weight, 0) || 1;
+    for (const { p, weight, why } of picks.slice(0, 8)) {
+      const share = weight / wsum;
+      const idn = p.rec.pub.identity; const price = parsePrice(idn?.price) ?? 0n;
+      const units = Math.ceil(share * total);
+      const bench = p.rec.pub.capabilities.benchItersPerMs;
+      const r = this.recruiter.invite(p, room.id, {
+        jobId: job.pub.jobId, agentName: this.rooms.state(room).orchestrator, targetEnsName: idn?.ensName ?? p.rec.pub.label, workload: WORKLOAD_MANDELBROT_V1,
+        description: this.invDesc(spec), estTiles: Math.max(1, Math.ceil(share * rects.length)), estGigaIters: units / 1e9,
+        estDurationSec: bench > 0 ? units / (bench * 1000) : null,
+        estReward: ((BigInt(units) * price + 999_999_999n) / 1_000_000_000n).toString(), maxConcurrent: p.rec.pub.capabilities.maxConcurrent,
+      });
+      if (!r.ok) { this.log(room, 'warn', `not invited: ${idn?.ensName ?? p.rec.pub.label} — ${r.error}`); continue; }
+      (job as JobRun & { invIds?: string[] }).invIds!.push(r.inv.invitationId); ids.push(r.inv.invitationId);
+      this.log(room, 'plan', `invited ${idn?.ensName ?? p.rec.pub.label} (${(share * 100).toFixed(0)}% planned share, est. reward ${formatUnits(BigInt(r.inv.estReward))} tSWARM, estimate only): ${why.slice(0, 100)}`);
+    }
+    this.refreshSummary(room, job);
+    return ids;
+  }
+
+  /** Re-verify accepted providers against live ENS + their proven key, then move them into the room as workers. */
+  private async joinAccepted(room: Room, job: JobRun, ids: string[]) {
+    for (const id of ids) {
+      const inv = this.recruiter.get(id); if (!inv || inv.pub.state !== 'accepted') continue;
+      const p = this.registry.get(inv.pub.providerId);
+      const name = p?.rec.pub.identity?.ensName;
+      if (!p || p.socketId !== inv.socketId || p.invitationId !== id) { this.recruiter.cancel(id, 'provider no longer available'); continue; }
+      let verdict: string | null = null; let fresh = p.rec.pub.identity;
+      if (this.identity?.enabled) {
+        const r = name ? await this.identity.resolve(name, true).catch((e) => failedIdentity(name, 'resolution error: ' + safeErr(e), 'sepolia', Date.now())) : null;
+        if (!r || !r.eligible) verdict = `ENS re-verification failed: ${r?.reason ?? 'no ENS name'}`;
+        else if (r.payoutAddress?.toLowerCase() !== p.rec.provenAddress) verdict = 'ENS ownership proof failed';
+        else if (!r.workloads.includes(WORKLOAD_MANDELBROT_V1)) verdict = 'ENS record does not advertise mandelbrot-v1';
+        else fresh = r;
+      }
+      // state may have changed during the await (cancel, disconnect)
+      if (job.pub.state !== 'recruiting' || inv.pub.state !== 'accepted' || this.registry.get(p.providerId) !== p) { if (inv.pub.state === 'accepted') this.recruiter.cancel(id, 'job no longer recruiting'); continue; }
+      if (verdict) { this.recruiter.cancel(id, verdict); this.log(room, 'warn', `${name ?? p.rec.pub.label} not recruited: ${verdict}`); continue; }
+      p.rec.pub.identity = fresh;
+      p.rec.pub.sharing = true;
+      if (!this.rooms.adoptWorker(room, p.rec)) { this.recruiter.cancel(id, 'room full'); continue; }
+      p.status = 'busy'; p.roomId = room.id; p.jobId = job.pub.jobId;
+      const s = this.sockOp(p.socketId);
+      if (s) { s.join(room.id); Object.assign(s.data ?? (s.data = {}), { roomId: room.id, role: 'worker', workerId: p.providerId }); }
+      this.io.to(p.socketId).emit(EV.recruitConfirmed, { invitationId: id, roomId: room.id, workerId: p.providerId, sessionToken: p.rec.sessionToken, jobId: job.pub.jobId, state: { ...this.rooms.state(room), log: [] } });
+      this.toAll(room, EV.workerJoined, p.rec.pub);
+      job.pub.recruitment!.recruited++;
+      this.log(room, 'discover', `${name ?? p.rec.pub.label} accepted and joined the swarm (live ENS + key proof re-verified)`);
+    }
+    this.refreshSummary(room, job);
+  }
+
+  /** After the job (settled / cancelled / failed): recruited devices leave the room and return to the registry. */
+  releaseRecruits(room: Room, reason: string) {
+    for (const w of [...room.workers.values()]) {
+      if (!w.providerId) continue;
+      const p = this.registry.get(w.providerId);
+      const jobId = room.job?.pub.jobId ?? '';
+      this.rooms.dropWorker(room, w.pub.workerId);
+      this.toAll(room, EV.workerLeft, { workerId: w.pub.workerId });
+      w.providerId = undefined;
+      if (p && p.socketId === w.socketId) {
+        const s = this.sockOp(p.socketId);
+        if (s) { s.leave(room.id); if (s.data) { s.data.roomId = undefined; s.data.role = undefined; s.data.workerId = undefined; } }
+        this.io.to(p.socketId).emit(EV.recruitReleased, { roomId: room.id, jobId, reason });
+        this.registry.setIdle(p);
+        this.providerPush(p);
+      }
+    }
   }
 
   private toOwner(room: Room, ev: string, ...args: unknown[]) { this.io.to(room.id + ':owner').emit(ev, ...args); }
@@ -318,9 +480,9 @@ export class Orchestrator {
     }
   }
 
-  async createJob(room: Room, prompt: string, budget: number): Promise<{ ok: true } | { ok: false; error: string }> {
+  async createJob(room: Room, prompt: string, budget: number, recruit?: boolean): Promise<{ ok: true } | { ok: false; error: string }> {
     const cur = room.job?.pub.state;
-    if (cur === 'planning' || cur === 'running' || this.creating.has(room.id)) return { ok: false, error: 'a job is already active' };
+    if (cur === 'planning' || cur === 'recruiting' || cur === 'running' || cur === 'settling' || this.creating.has(room.id)) return { ok: false, error: 'a job is already active' };
     if (!(budget > 0) || !Number.isFinite(budget) || budget > this.maxBudget) return { ok: false, error: `budget must be between 0 and ${this.maxBudget} tSWARM (public demo cap)` };
     const budgetUnits = toBaseUnits(budget);
     if (budgetUnits <= 0n) return { ok: false, error: 'budget too small' };
@@ -329,10 +491,10 @@ export class Orchestrator {
     // Synchronously claim the room and a limiter slot BEFORE any await: concurrent creates must not share capacity.
     this.creating.add(room.id);
     const slot = this.limiter.record(room.id);
-    try { return await this.createJobInner(room, prompt, budget, budgetUnits, slot); } finally { this.creating.delete(room.id); }
+    try { return await this.createJobInner(room, prompt, budget, budgetUnits, slot, recruit !== false); } finally { this.creating.delete(room.id); }
   }
 
-  private async createJobInner(room: Room, prompt: string, budget: number, budgetUnits: bigint, slot: number): Promise<{ ok: true } | { ok: false; error: string }> {
+  private async createJobInner(room: Room, prompt: string, budget: number, budgetUnits: bigint, slot: number, recruit: boolean): Promise<{ ok: true } | { ok: false; error: string }> {
     const escrowing = !!(this.settlement?.enabled && this.identity?.enabled);
     if (escrowing) {
       const why = await this.settlement!.reserveEscrow(budgetUnits);
@@ -365,8 +527,12 @@ export class Orchestrator {
     }
     const eligibleWorkers = [...room.workers.values()].filter((w) => w.pub.sharing && this.eligible(w.pub)).map((w) => w.pub);
     let plan: JobPlan;
+    // Discoverable providers (DECISIONS #13): deterministic candidate filter, then the SAME single planner call.
+    const candidates = recruit ? this.registry.candidates(12) : [];
+    const candPub = candidates.map((c) => ({ ...c.rec.pub, sharing: true }));
+    if (candidates.length) this.log(room, 'discover', `discovered ${candidates.length} opted-in provider(s): ${candidates.map((c) => c.rec.pub.identity?.ensName ?? c.rec.pub.label).join(', ')}`);
     try {
-      plan = await this.planner.plan({ prompt, budget, workers: eligibleWorkers });
+      plan = await this.planner.plan({ prompt, budget, workers: [...eligibleWorkers, ...candPub] });
     } catch (e) {
       release(); run.pub.state = 'failed'; this.pushJob(room);
       this.log(room, 'warn', `planning failed: ${safeErr(e)}`);
@@ -384,15 +550,24 @@ export class Orchestrator {
       release(); run.pub.state = 'failed'; this.pushJob(room);
       return { ok: false, error: 'too many tiles' };
     }
+    const candIds = new Set(candidates.map((c) => c.providerId));
+    const selected = candidates.filter((c) => (plan.allocations.find((a) => a.workerId === c.providerId)?.weight ?? 0) > 0).slice(0, 8);
     // Deterministic budget check: worst case = every tile priced at the most expensive admissible worker.
     if (this.identity?.enabled) {
-      const prices = eligibleWorkers.map((w) => parsePrice(w.identity?.price)).filter((p): p is bigint => p !== null);
+      // Providers the planner selected (weight > 0, <= 8) whose own ENS price fits the budget on its own.
+      const wOf = new Map(plan.allocations.map((a) => [a.workerId, a]));
+      for (const c of [...selected]) {
+        const pr = parsePrice(c.rec.pub.identity?.price);
+        if (pr === null || worstCaseCost(plan.spec, rects, [pr]) > budgetUnits) { selected.splice(selected.indexOf(c), 1); this.log(room, 'warn', `${c.rec.pub.identity?.ensName ?? c.rec.pub.label} excluded: price does not fit the budget`); }
+      }
+      void wOf;
+      const prices = [...eligibleWorkers, ...selected.map((c) => c.rec.pub)].map((w) => parsePrice(w.identity?.price)).filter((p): p is bigint => p !== null);
       const fallback = parsePrice(this.identity.defaultPrice) ?? 0n;
       const maxPrice = prices.length ? prices.reduce((m, p) => (p > m ? p : m), fallback) : fallback;
       let worst = worstCaseCost(plan.spec, rects, [maxPrice]);
       if (worst > budgetUnits && plan.planner === 'llm' && this.planner.reduceSpec) {
         this.log(room, 'think', `budget insufficient (worst-case ${formatUnits(worst)} > ${formatUnits(budgetUnits)} tSWARM): asking the LLM planner for a cheaper spec (1 call)`);
-        const red = await this.planner.reduceSpec({ prompt, budget, workers: eligibleWorkers }, plan.spec, formatUnits(worst));
+        const red = await this.planner.reduceSpec({ prompt, budget, workers: [...eligibleWorkers, ...selected.map((c) => ({ ...c.rec.pub, sharing: true }))] }, plan.spec, formatUnits(worst));
         const redOk = !!red && MandelbrotSpecSchema.safeParse(red).success && red.width * red.height <= LIMITS.maxPixels;
         const r2 = redOk ? partition(red!) : null;
         if (red && r2 && r2.length <= LIMITS.maxTilesPerJob) {
@@ -411,6 +586,14 @@ export class Orchestrator {
       }
       (run as JobRun & { maxPrice?: bigint }).maxPrice = maxPrice;
       this.log(room, 'think', `budget check passed: worst-case ${formatUnits(worst)} of ${formatUnits(budgetUnits)} tSWARM`);
+    }
+    if (recruit && (candidates.length || this.registry.candidates(1).length)) {
+      const out = await this.recruitPhase(room, run, plan, rects, selected, candIds);
+      if (out !== 'ok') { release(); this.releaseRecruits(room, 'job did not start'); return { ok: false, error: out }; }
+      // keep only allocations of workers actually present, renormalised
+      const present = new Set(this.eligibleNow(room).map((w) => w.pub.workerId));
+      const kept = plan.allocations.filter((a) => present.has(a.workerId)); const sum = kept.reduce((x, a) => x + a.weight, 0) || 1;
+      plan = { ...plan, allocations: kept.map((a) => ({ ...a, weight: a.weight / sum })) };
     }
     if (this.settlement?.enabled && this.identity?.enabled) {
       this.log(room, 'pay', `escrowing ${formatUnits(budgetUnits)} tSWARM for this job on Tachi Signet…`);
@@ -432,9 +615,56 @@ export class Orchestrator {
     return { ok: true };
   }
 
+  /** Invite, wait for the window, join accepted devices; one backfill round if nobody is available. Returns 'ok' or an honest error. */
+  private async recruitPhase(room: Room, run: JobRun, plan: JobPlan, rects: ReturnType<typeof partition>, selected: Provider[], seen: Set<string>): Promise<'ok' | string> {
+    const jobId = run.pub.jobId;
+    this.recruitRooms.set(jobId, room);
+    const discovered = seen.size; const invited = new Set<string>(); // `seen` = discovered candidates; `invited` = already asked (never asked twice)
+    (run as JobRun & { invIds?: string[] }).invIds = [];
+    run.pub.recruitment = { discovered, selected: selected.length, invited: 0, accepted: 0, declined: 0, expired: 0, cancelled: 0, recruited: 0, windowEndsAt: null, invitations: [] };
+    run.pub.state = 'recruiting';
+    try {
+      for (let round = 1; round <= 2; round++) {
+        let picks: { p: Provider; weight: number; why: string }[];
+        if (round === 1) picks = selected.map((p) => { const a = plan.allocations.find((x) => x.workerId === p.providerId)!; return { p, weight: a.weight, why: a.rationale }; });
+        else {
+          if (this.eligibleNow(room).length > 0) break;
+          // one backfill round: next-best idle candidates, uniform weights, no extra planner call
+          picks = this.registry.candidates(8, invited).map((p) => ({ p, weight: 1, why: 'backfill: no device accepted in the first round' }));
+          if (!picks.length) break;
+          this.log(room, 'plan', `no device available after round 1; inviting ${picks.length} more (backfill, last round)`);
+        }
+        for (const x of picks) invited.add(x.p.providerId);
+        run.pub.recruitment!.windowEndsAt = Date.now() + this.recruiter.windowMs;
+        const ids = this.inviteRound(room, run, plan, rects, picks);
+        if (!ids.length) continue;
+        await this.recruiter.awaitDone(ids); // closes early when everyone responded; timers bound the wait
+        if (run.pub.state !== 'recruiting') return 'cancelled while recruiting';
+        await this.joinAccepted(room, run, ids);
+        if (run.pub.state !== 'recruiting') return 'cancelled while recruiting';
+        for (const id of ids) { const i = this.recruiter.pub(id); if (i && i.state !== 'accepted' && i.reason) this.log(room, 'warn', `${i.targetEnsName}: ${i.state}${i.reason ? ' (' + i.reason + ')' : ''}`); }
+      }
+      run.pub.recruitment!.windowEndsAt = null;
+      if (this.eligibleNow(room).length === 0) {
+        run.pub.state = 'failed'; this.pushJob(room);
+        this.log(room, 'warn', 'no devices accepted the invitation and no room workers are sharing; job not started');
+        return 'no devices accepted';
+      }
+      return 'ok';
+    } catch (e) {
+      run.pub.state = 'failed'; this.pushJob(room);
+      this.log(room, 'warn', `recruitment failed: ${safeErr(e)}`);
+      return 'recruitment failed';
+    } finally {
+      this.recruiter.cancelJob(jobId, 'recruitment finished'); // any still-pending invitation is cancelled when the job starts/ends
+      if (run.pub.recruitment) this.refreshSummary(room, run);
+    }
+  }
+
   cancelJob(room: Room) {
     const job = room.job;
-    if (!job || (job.pub.state !== 'running' && job.pub.state !== 'planning')) return;
+    if (!job || (job.pub.state !== 'running' && job.pub.state !== 'planning' && job.pub.state !== 'recruiting')) return;
+    this.recruiter.cancelJob(job.pub.jobId, 'job cancelled by owner');
     job.sched?.cancel();
     if (job.replanTimer) { clearTimeout(job.replanTimer); job.replanTimer = undefined; }
     job.pub.state = 'cancelled'; job.pub.finishedAt = Date.now();
@@ -442,6 +672,7 @@ export class Orchestrator {
     for (const w of room.workers.values()) this.pushWorker(room, w);
     // Escrow was opened at job start: settle verified work and refund the rest, otherwise the budget stays locked on-chain.
     if (job.sched && this.settlement?.enabled && this.identity?.enabled) void this.settle(room, job);
+    else this.releaseRecruits(room, 'job cancelled');
   }
 
   handleCompletion(room: Room, w: WorkerRec, assignmentId: string, computeMs: number, buf: ArrayBuffer) {
@@ -472,8 +703,11 @@ export class Orchestrator {
       this.toAll(room, EV.jobCompleted, job.pub);
       this.log(room, 'done', `render complete: ${job.pub.totalTiles} tiles in ${(job.pub.metrics.wallMs / 1000).toFixed(1)} s`);
       if (settle) void this.settle(room, job);
-      else if (job.payees.size === 0) this.log(room, 'warn', 'no payouts: no worker had a verified ENS payout identity');
-      else this.log(room, 'warn', `payouts not sent: settlement offline (${this.settlement?.publicInfo().reason ?? 'not configured'})`);
+      else {
+        if (job.payees.size === 0) this.log(room, 'warn', 'no payouts: no worker had a verified ENS payout identity');
+        else this.log(room, 'warn', `payouts not sent: settlement offline (${this.settlement?.publicInfo().reason ?? 'not configured'})`);
+        this.releaseRecruits(room, 'job completed');
+      }
     } else this.pushJob(room);
     this.pushWorker(room, w);
     this.pump(room);
@@ -536,6 +770,7 @@ export class Orchestrator {
     } finally {
       if (room.job === job && job.pub.state === 'settling') { job.pub.state = 'completed'; this.pushJob(room); }
       this.log(room, 'done', `settlement finished for ${job.pub.jobId}`);
+      if (room.job === job) this.releaseRecruits(room, 'job settled');
       this.settling.delete(room.id);
     }
   }

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { Server, type Socket } from 'socket.io';
 import {
   EV, JobCreateSchema, RoomJoinSchema, TaskCompletedSchema, TaskProgressSchema,
-  WorkerAvailabilitySchema, WorkerRegisterSchema,
+  WorkerAvailabilitySchema, WorkerRegisterSchema, ProviderSetSchema, RecruitRespondSchema,
 } from '@swarmos/shared';
 import { randomBytes } from 'node:crypto';
 import { RoomManager, type Room, type WorkerRec } from './rooms';
@@ -74,6 +74,15 @@ setInterval(() => {
   const gone = rooms.sweep((id) => io.sockets.adapter.rooms.get(id)?.size ?? 0, (r) => orch.isBusy(r), Number(process.env.ROOM_IDLE_MS ?? 15 * 60_000));
   for (const r of gone) orch.forgetRoom(r);
 }, 60_000).unref();
+// Providers directory to owners: ProviderPublic only, throttled to <= 1 per second.
+let dirTimer: ReturnType<typeof setTimeout> | null = null; let dirLast = 0;
+const sendDirectory = (to: { emit: (ev: string, p: unknown) => void }) => { const providers = orch.registry.directory(); to.emit(EV.providersDirectory, { count: providers.length, providers }); };
+orch.registry.onChange = () => {
+  if (dirTimer) return;
+  dirTimer = setTimeout(() => { dirTimer = null; dirLast = Date.now(); sendDirectory(io.to('owners')); }, Math.max(0, 1000 - (Date.now() - dirLast)));
+  dirTimer.unref?.();
+};
+setInterval(() => orch.sweepProviders(), 5_000).unref();
 app.get('/api/infra', (_q, r) => r.json(rooms.infra!()));
 
 interface SockData { roomId?: string; role?: 'owner' | 'worker'; workerId?: string; bucket: TokenBucket }
@@ -111,9 +120,10 @@ io.on('connection', (socket) => {
     const a = ackOf(ack);
     if (!r) return a({ ok: false, error: 'server full' });
     d.roomId = r.id; d.role = 'owner';
-    socket.join([r.id, r.id + ':owner']);
+    socket.join([r.id, r.id + ':owner', 'owners']);
     rooms.log(r, 'think', 'swarm created; waiting for workers to join');
     a({ ok: true, roomId: r.id, ownerToken: r.ownerToken, state: rooms.state(r) });
+    sendDirectory(socket);
   });
 
   socket.on(EV.roomJoin, (payload: unknown, ack?: Ack) => {
@@ -126,8 +136,9 @@ io.on('connection', (socket) => {
     if (p.data.role === 'owner') {
       if (!rooms.verifyOwner(r, p.data.ownerToken)) return a({ ok: false, error: 'bad owner token' });
       d.roomId = r.id; d.role = 'owner';
-      socket.join([r.id, r.id + ':owner']);
+      socket.join([r.id, r.id + ':owner', 'owners']);
       a({ ok: true, state: rooms.state(r) });
+      sendDirectory(socket);
       orch.replayTiles(r, socket.id);
       return;
     }
@@ -165,7 +176,25 @@ io.on('connection', (socket) => {
     a({ ok: true });
   });
 
-  socket.on(EV.workerHeartbeat, () => { const x = workerRec(); if (x) x.w.lastSeen = Date.now(); });
+  socket.on(EV.workerHeartbeat, () => { const x = workerRec(); if (x) x.w.lastSeen = Date.now(); orch.registry.touch(socket.id); });
+
+  // ── discoverable providers (DECISIONS #13): sockets with no room
+  socket.on(EV.providerHello, (_p: unknown, ack?: Ack) => {
+    if (d.roomId) return ackOf(ack)({ ok: false, error: 'already in a room' });
+    ackOf(ack)(orch.providerHello(socket.id));
+  });
+  socket.on(EV.providerSet, (payload: unknown, ack?: Ack) => {
+    const a = ackOf(ack);
+    const p = ProviderSetSchema.safeParse(payload);
+    if (!p.success) return a({ ok: false, error: 'invalid payload' });
+    a(orch.providerSet(socket.id, p.data));
+  });
+  socket.on(EV.recruitRespond, (payload: unknown, ack?: Ack) => {
+    const a = ackOf(ack);
+    const p = RecruitRespondSchema.safeParse(payload);
+    if (!p.success) return a({ ok: false, error: 'invalid payload' });
+    a(orch.providerRespond(socket.id, p.data.invitationId, p.data.accept));
+  });
 
   socket.on(EV.taskAccepted, () => { /* worker ack of receipt; server state already 'assigned' until verified */ });
   socket.on(EV.taskProgress, (payload: unknown) => {
@@ -185,7 +214,7 @@ io.on('connection', (socket) => {
     const r = ownerRoom(); if (!r) return a({ ok: false, error: 'owner only' });
     const p = JobCreateSchema.safeParse(payload);
     if (!p.success) return a({ ok: false, error: 'invalid payload' });
-    a(await orch.createJob(r, p.data.prompt, p.data.budget));
+    a(await orch.createJob(r, p.data.prompt, p.data.budget, p.data.recruit));
   });
 
   socket.on(EV.jobCancel, (_p: unknown, ack?: Ack) => {
@@ -196,6 +225,7 @@ io.on('connection', (socket) => {
   socket.on('disconnect', () => {
     const x = workerRec();
     if (x) orch.workerLeft(x.room, x.w);
+    orch.providerGone(socket.id);
   });
 });
 
