@@ -14,7 +14,7 @@ export function ConsentCard(p: Props) {
   return (
     <section className="panel consent" aria-labelledby="h-consent">
       <h2 id="h-consent">Before you start</h2>
-      <p className="consent-main">This runs <b>only the built-in Mandelbrot workload</b> in a Web Worker in this tab. No code is sent to your device, nothing else on it is touched, and you can stop anytime. You earn test tokens only.</p>
+      <p className="consent-main">This runs <b>only the built-in workloads you ticked above</b> in a Web Worker in this tab. No code is sent to your device, nothing else on it is touched, and you can stop anytime. You earn test tokens only.</p>
       {!p.sharing && (
         <button type="button" className="btn primary big start" onClick={p.onStart} disabled={!p.ready || p.benching}>
           {p.benching ? <><Spinner /> Measuring this device…</> : 'Start sharing'}
