@@ -1,22 +1,23 @@
 # SwarmOS — current state
 
-Updated 2026-12-05 (IST morning). Deadline: 2026-12-06 17:30 IST (12:00 UTC).
+Updated 2026-12-05. Deadline: 2026-12-06 17:30 IST (12:00 UTC).
 
-## Milestones
-- A two-browser compute — LIVE VERIFIED (local + public Railway URL).
-- B ENS live — LIVE VERIFIED: swarmos.eth registered (Sepolia ENSv2), orchestrator + worker subnames, records, scoped-permission demo (deployments/ens-*.json).
-- C Tachi live — LIVE VERIFIED: VTXO boarding, tSWARM + SwarmSettlement deployed, smoke (payout, refund, on-chain duplicate revert) (deployments/tachi-signet*.json).
-- D full live paid flow — LIVE VERIFIED locally (cb08ff1): fresh browsers → issued ENS subnames with own payout keys → Gemini plan → 64/64 verified tiles → Tachi payouts, independently verified (EVIDENCE.md).
-- Public deploy — LIVE VERIFIED at https://swarmos-production.up.railway.app, revision 3a8769f (/api/version), ENS + Tachi + Gemini enabled; public paid run passed; escrow capacity 500 tSWARM.
-- Worker failure recovery — LIVE VERIFIED (--drop-one).
-
-- Key-ownership proof + returning-worker ENS re-claim — LIVE VERIFIED on public (30e448f).
+## Milestones (all LIVE VERIFIED, evidence in EVIDENCE.md)
+- A two-browser compute (local + public).
+- B ENS live: swarmos.eth (Sepolia ENSv2), orchestrator + worker subnames, records, scoped-permission demo.
+- C Tachi live: VTXO boarding, tSWARM + SwarmSettlement, smoke (payout, refund, duplicate revert).
+- D full paid flow, local and public; worker failure recovery (--drop-one).
+- Key-ownership proof + returning-worker ENS re-claim (public, 30e448f).
+- AirDrop-style recruitment (DECISIONS #13): local with Gemini, and public at 77ae2af (2 payouts, receipts status 1).
 
 ## Deployed
-- Public = repo HEAD 9862616 (/api/version verified), ENS + Tachi + Gemini enabled. Server code identical to the live-verified 30e448f (later commits docs/LICENSE/e2e only).
+- https://swarmos-production.up.railway.app — recruitment verified on 77ae2af. Later commits are docs/evidence/e2e only; redeploy to HEAD and check /api/version before submitting.
+- GitHub: https://github.com/Pranadvaishnav/SwarmOS (main pushed; feature/recruitment frozen at 58c2600).
 
-## Human (remaining submission blockers)
-- Public GitHub repo (no remote yet; gh CLI not installed) — then push full history.
-- Physical-device run on the public URL.
+## Tests
+- `npm test`: 184 pass (5 + 19 + 6 + 154). Security suites: adversarial 121/0/6, payments 12, recruit 26.
+
+## Human (remaining submission items)
 - Demo video (docs/DEMO_SCRIPT.md).
 - Submission form: docs/PARTNERS.md text, docs/SUBMISSION.md checklist.
+- Physical-device run: reported passed by owner (no tx details recorded).

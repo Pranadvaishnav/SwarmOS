@@ -84,6 +84,17 @@ Assets: the coordinator's Tachi key (test funds), the ENS issuer key (test names
 - Errors sent to clients are reduced to their first line with URLs and keys redacted (`errors.ts`), so RPC URLs and API keys are not broadcast to rooms (REPORT.md P4).
 - `/api/version` reports build provenance; use it for the exact deployed commit.
 
+### 14. Recruitment (AirDrop-style providers, DECISIONS.md #13)
+- **Presence is not identity.** Providers appear in an in-memory registry only while connected and heartbeating (stale after 30 s). Identity comes from ENS, through the same key proof as room workers.
+- **Selection is deterministic first.** Candidates must be idle, ENS-eligible (including the key proof), support `mandelbrot-v1`, and have a price the budget can cover. At most 12 candidates reach the planner, and at most 8 are invited. The LLM never runs on heartbeats, invites or progress.
+- **Invitations are single-use and target-only.** Each invitation has an expiry (20 s). Only the target provider's socket can respond. Only a `pending`, unexpired invitation can be accepted, once. A provider holds at most one pending invitation and one job (`idle → invited → reserved → busy → idle`). Late accepts are rejected as expired.
+- **The invitation carries no room.** `recruit:respond` takes only an `invitationId`. Extra fields are stripped by the schema, so an accept cannot place a provider in another room.
+- **Join re-checks ENS.** On accept, the server re-resolves the name with the cache bypassed. The payout address must equal the proven address, and the workload must still be supported. The price must still fit the job's maximum (REPORT.md R-4).
+- **Price and payout come from ENS, never the client.** A client cannot supply a price, a payout address, or a room.
+- **Acceptance never pays.** Invitations show an estimate (planned share × ENS price). Payment happens only for accepted, verified tiles through the normal settlement path.
+- **Release.** Acceptance authorizes one job. After the job settles, the provider is released back to the registry, and its session for that room is deleted (REPORT.md R-2).
+- **Rate limits.** Per owner room: one recruitment per job, at most 2 rounds, at most 8 invitations per round. Per provider: one pending invitation and at most 6 invitations per minute. Global invitations per minute are capped. The directory sent to owners is throttled and contains only public fields (no IP, socket id, nonce, proof or session token).
+
 ## Security test result
 
 `node --import tsx tests/security/adversarial.mjs` against a real server with real socket.io clients, run 2026-12-05:
@@ -121,6 +132,19 @@ Source: `tests/security/REPORT.md`, section "Payments / ENS boundary regression"
 
 Payout recipient is always the ENS-resolved address; a claimed `payoutAddress` is ignored when a name is given, and the snapshot prevents later redirection.
 
+## Recruitment findings
+
+Source: `tests/security/REPORT.md`, section "Recruitment". Evidence: `apps/server/test/recruit-adv.test.ts` (23 unit tests) and `tests/security/recruit.mjs` (26 live protocol checks against a real server, no keys, ENS and settlement disabled). Recruitment checks held under attack: spoofed accepts, replays, accepts after expiry or cancel, flooding, owners racing for one provider, forged price or payout, and disconnects at each stage.
+
+| ID | Severity | Finding | Status |
+|---|---|---|---|
+| R-1 | Medium | A socket registered as a provider could also join or create a room, leaving it a worker in two rooms | Fixed: `room:create` and `room:join` are rejected from a registered provider socket |
+| R-2 | Low | A released recruit kept its session token in the old room, so it could re-enter as a plain worker | Fixed: release deletes the session |
+| R-3 | Info | Self-reported benchmark (`benchItersPerMs`, `maxConcurrent`) influences candidate ranking and planned share, but never price or payout. A device can claim a high benchmark to win selection and then stall; tiles time out and are reassigned. Bounded by identity issuance caps | Open, documented |
+| R-4 | Info | The price check at selection uses the register-time ENS price. Join re-resolves ENS and rejects any device whose fresh price exceeds the job maximum | By design |
+| R-5 | Info | A recruited device has no explicit leave-job event. If its device stops sharing, the job stays running until it is cancelled | Open (UX and backend) |
+| R-6 | Info | The provider directory (ENS name, payout address, status, benchmark) is visible to every owner by design. It contains no IP, socket id, nonce, proof or session token | By design |
+
 ## Known limitations
 
 1. **Centralized coordinator.** One server schedules tiles, spot-checks results, holds the settlement key, and issues ENS subnames. It is a single point of trust and of failure. It is not decentralized.
@@ -134,6 +158,11 @@ Payout recipient is always the ENS-resolved address; a claimed `payoutAddress` i
 9. **Timing-based tests** (stale assignment, rate limiting) can flake on slow machines.
 10. **Public playground.** The public URL accepts anonymous rooms and devices. Each name issued costs Sepolia gas paid by the issuer. Job and issuance limits are per room and global, not per IP. Idle rooms are evicted (REPORT.md P9, P10).
 11. **Proof of key, not of identity.** A key-ownership proof shows that a device controls its payout key. It does not show who operates the device, and the coordinator still issues the names.
+12. **Not a native AirDrop integration.** Discovery happens only through the website, for devices that opted in and have the page open. There is no Bluetooth, proximity detection, or OS-level notification.
+13. **Self-reported benchmarks** affect selection and planned share, not pay (R-3). A device can waste time by claiming a high benchmark and then stalling. Timeouts reassign its tiles.
+14. **No explicit leave-job action** (R-5). A recruit can stop sharing or disconnect, and the job then stays open until cancelled.
+15. **The provider directory is visible to every owner** (labels, ENS names, payout address, status, benchmark) (R-6).
+16. **Public wall time is network- and host-bound.** 27 to 83 seconds for 64 tiles at 512², against 2 to 4 seconds locally.
 
 ## Reporting
 

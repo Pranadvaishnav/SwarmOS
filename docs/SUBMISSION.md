@@ -32,6 +32,18 @@ Status key: **Done** = in the repo and backed by evidence. **Pending** = needs a
 | Key custody, spending controls, trusted services, limitations | Done | README "Tachi integration"; SECURITY.md |
 | Per-job cost measured | Done | EVIDENCE.md "Tachi (Bitcoin Signet)" (185 + 110 x N sats) |
 
+## Recruitment (AirDrop-style, consent-first)
+
+| Item | Status | Evidence |
+|---|---|---|
+| Devices opt in on the website ("Offer computing power" → "Make me available"); presence is ephemeral | Done | Screenshots `docs/screenshots/provider-mobile-consent.png`, `provider-mobile-waiting.png`; DECISIONS.md #13 |
+| Agent filters deterministically, Gemini selects, devices get an accept/decline invitation | Done | EVIDENCE.md "AirDrop-style recruitment with Gemini planner"; `docs/screenshots/provider-mobile-invitation.png` |
+| Accepted devices join automatically; acceptance pays nothing | Done | EVIDENCE.md "AirDrop-style recruitment — LIVE VERIFIED on the PUBLIC deployment"; DECISIONS.md #13 |
+| Live public recruitment run (2 fresh browsers, 64/64 tiles, identical image, payouts status 1) | Done | EVIDENCE.md (public section); README "Live evidence" |
+| Recruitment protocol and abuse controls under attack | Done. R-1 and R-2 fixed; R-3 to R-6 informational | `tests/security/REPORT.md` "Recruitment"; SECURITY.md "Recruitment findings" |
+| Honest scope: not a native AirDrop integration; no Bluetooth, proximity or OS notifications | Done | README (top), SECURITY.md limitations 12 to 16 |
+| Public wall time documented as network-bound | Done | README "Recruitment timing"; EVIDENCE.md |
+
 ## General
 
 | Item | Status | Evidence |
@@ -45,13 +57,13 @@ Status key: **Done** = in the repo and backed by evidence. **Pending** = needs a
 | Deployment manifests | Done | `deployments/ens-sepolia.json`, `deployments/ens-permission-demo.json`, `deployments/tachi-signet.json`, `deployments/tachi-signet-smoke.json` |
 | Security threat model, invariants, test results, limitations | Done | SECURITY.md; `tests/security/REPORT.md` (121 PASS, 0 FAIL, 6 INFO) |
 | Payments and ENS boundary regression (P1 to P10 fixed; P11 accepted) | Done. P8 to P10 unit-tested, not exercised on-chain | `tests/security/REPORT.md`; SECURITY.md |
-| Automated tests | Done. Last recorded: 117 pass (`npm test`) | `tests/security/REPORT.md` |
+| Automated tests | Done. Last recorded: 184 pass (`npm test`: 5 + 19 + 6 + 154 across workspaces) | `tests/security/REPORT.md` |
 | Evidence ledger with dated, verified facts | Done | `docs/EVIDENCE.md` |
 | Partner descriptions for the form (ENS and Tachi) | Done | `docs/PARTNERS.md` |
 | Demo walkthrough script (3 to 4 minutes, shot list, checklist) | Done as a script | `docs/DEMO_SCRIPT.md` |
 | License | Done (MIT) | `LICENSE` (commit 056dc5c) |
 | Lockfile | Done at this pass: `package-lock.json` shows no uncommitted changes in `git status`. Re-check at the final commit | `package-lock.json` |
-| Public GitHub repository | **Pending (human)** | Not created by this work |
+| Public GitHub repository | Done | https://github.com/Pranadvaishnav/SwarmOS (full history; secret scan of all history clean before push) |
 | Demo video | **Pending (human).** No video has been recorded | `docs/DEMO_SCRIPT.md` is the script only |
-| Physical multi-device run | **Pending (human).** Evidence so far is two headless browsers plus public runs | EVIDENCE.md |
-| Final-commit redeploy and `/api/version` check | **Pending.** Current public deployment is commit `30e448f` per EVIDENCE.md; redeploy if HEAD moves | EVIDENCE.md "Key-ownership proof" |
+| Physical multi-device run | **Reported passed by the owner** (human-reported; no tx hashes recorded for it). Automated evidence is headless browsers on the public deployment | EVIDENCE.md |
+| Final-commit redeploy and `/api/version` check | **Re-check before submitting.** Recruitment was live-verified on `77ae2af`; later commits are docs, evidence and e2e only. Redeploy if HEAD moves and confirm `/api/version` | EVIDENCE.md "AirDrop-style recruitment — LIVE VERIFIED on the PUBLIC deployment" |
