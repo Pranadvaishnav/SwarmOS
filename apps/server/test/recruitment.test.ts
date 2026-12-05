@@ -286,6 +286,19 @@ describe('compute, money and release', () => {
     await tick(10);
     expect(r.job!.sched!.activeFor(b.id)).toBeGreaterThan(0); // survivors keep working
   });
+  it('worker:leave of a recruit: verified units stay paid, in-flight units go to the other recruit, device returns to available', async () => {
+    const { w, r, a, b } = await runWithRecruit();
+    expect(complete(w, r, a.id, 's1', 2)).toBe(2);
+    const rec = r.workers.get(a.id)!; const paid = r.job!.payees.get(a.id)!.amount;
+    w.orch.leaveJob(r, rec);
+    expect(r.workers.has(a.id)).toBe(false); expect(w.socks.get('s1').rooms.has(r.id)).toBe(false);
+    expect(w.ev('s1', 'recruit:released')).toHaveLength(1);
+    expect(w.orch.registry.get(a.id)!.status).toBe('idle'); // released to available, not removed
+    expect(r.job!.sched!.activeFor(a.id)).toBe(0);
+    expect(r.job!.payees.get(a.id)!.amount).toBe(paid); // nothing in flight accrues
+    await tick(10);
+    expect(r.job!.sched!.activeFor(b.id)).toBeGreaterThan(0);
+  });
   it('after the job the recruit is released back to the registry (idle) and leaves the room', async () => {
     const { w, r, a, b } = await runWithRecruit();
     for (let i = 0; i < 80 && r.job!.pub.state === 'running'; i++) { complete(w, r, a.id, 's1'); complete(w, r, b.id, 's2'); await tick(1); }

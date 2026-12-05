@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { Server, type Socket } from 'socket.io';
 import {
   EV, JobCreateSchema, RoomJoinSchema, TaskCompletedSchema, TaskProgressSchema,
-  WorkerAvailabilitySchema, WorkerRegisterSchema, ProviderSetSchema, RecruitRespondSchema,
+  WorkerAvailabilitySchema, WorkerLeaveSchema, WorkerRegisterSchema, ProviderSetSchema, RecruitRespondSchema,
 } from '@swarmos/shared';
 import { randomBytes } from 'node:crypto';
 import { RoomManager, type Room, type WorkerRec } from './rooms';
@@ -16,7 +16,7 @@ import { createPlanner, LlmPlanner } from './planner';
 import { IdentityService } from './identity';
 import { SettlementService } from './settlement';
 import { Journal } from './journal';
-import { TokenBucket } from './ratelimit';
+import { PacketLimiter } from './ratelimit';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../../..');
@@ -85,7 +85,7 @@ orch.registry.onChange = () => {
 setInterval(() => orch.sweepProviders(), 5_000).unref();
 app.get('/api/infra', (_q, r) => r.json(rooms.infra!()));
 
-interface SockData { roomId?: string; role?: 'owner' | 'worker'; workerId?: string; bucket: TokenBucket }
+interface SockData { roomId?: string; role?: 'owner' | 'worker'; workerId?: string; bucket: PacketLimiter }
 const dataOf = (s: Socket) => s.data as SockData;
 const toArrayBuffer = (v: unknown): ArrayBuffer | null => {
   if (v instanceof ArrayBuffer) return v;
@@ -97,10 +97,10 @@ const ackOf = (a: unknown): Ack => (typeof a === 'function' ? (a as Ack) : () =>
 
 io.on('connection', (socket) => {
   const d = dataOf(socket);
-  d.bucket = new TokenBucket();
+  d.bucket = new PacketLimiter();
   let lastLimitNotice = 0;
   socket.use((pkt, next) => {
-    if (d.bucket.take()) return next();
+    if (d.bucket.take(pkt[0])) return next();
     const ack = pkt[pkt.length - 1];
     if (typeof ack === 'function') (ack as Ack)({ ok: false, error: 'rate_limited' });
     else if (Date.now() - lastLimitNotice > 1000) { lastLimitNotice = Date.now(); socket.emit(EV.error, { error: 'rate_limited' }); }
@@ -176,6 +176,14 @@ io.on('connection', (socket) => {
     x.w.holdUntil = undefined; // client is mounted and listening
     orch.log(x.room, 'discover', `${x.w.pub.label} ${p.data.sharing ? 'is now sharing compute' : 'stopped sharing compute'}`);
     orch.syncWorker(x.room, x.w);
+    a({ ok: true });
+  });
+
+  socket.on(EV.workerLeave, (payload: unknown, ack?: Ack) => {
+    const a = ackOf(ack);
+    const x = workerRec(); if (!x) return a({ ok: false, error: 'not a worker in a room' });
+    if (!WorkerLeaveSchema.safeParse(payload ?? {}).success) return a({ ok: false, error: 'invalid payload' });
+    orch.leaveJob(x.room, x.w);
     a({ ok: true });
   });
 
