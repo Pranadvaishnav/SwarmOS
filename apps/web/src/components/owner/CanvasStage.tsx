@@ -24,6 +24,8 @@ export const CanvasStage = forwardRef<CanvasSink, Props>(function CanvasStage({ 
   const over = useRef<HTMLCanvasElement>(null);
   const specRef = useRef<MandelbrotSpec | null>(null);
   const reveals = useRef<Reveal[]>([]);
+  /** Every accepted tile's pixels, keyed by rect: the canvas is a pure function of these, so it can always be repainted. */
+  const tiles = useRef(new Map<string, Reveal['img']>());
   const raf = useRef(0);
   const grid = useRef(true);
   const reduce = useReducedMotion();
@@ -57,12 +59,22 @@ export const CanvasStage = forwardRef<CanvasSink, Props>(function CanvasStage({ 
     raf.current = live.length ? requestAnimationFrame(redraw) : 0;
   }, []);
 
+  /** Paint every accepted tile at full height (no wipe). Idempotent; restores anything a skipped frame or a cleared backing store lost. */
+  const repaintAll = useCallback(() => {
+    const m = main.current, s = specRef.current; if (!m || !s) return;
+    const g = m.getContext('2d')!;
+    for (const [k, img] of tiles.current) { const [x, y] = k.split(',').map(Number); g.putImageData(img, x, y); }
+  }, []);
+
   const kick = useCallback(() => { if (!raf.current) raf.current = requestAnimationFrame(redraw); }, [redraw]);
 
   useImperativeHandle(ref, () => ({
     plan(s) {
-      specRef.current = s; reveals.current = []; grid.current = true;
+      const prev = specRef.current, same = !!prev && JSON.stringify(prev) === JSON.stringify(s);
+      specRef.current = s; grid.current = true;
       const m = main.current, o = over.current; if (!m || !o) return;
+      if (same) { repaintAll(); redraw(performance.now()); return; } // a replay of the same plan must not wipe what is already painted
+      reveals.current = []; tiles.current.clear();
       m.width = o.width = s.width; m.height = o.height = s.height;
       m.style.aspectRatio = o.style.aspectRatio = `${s.width} / ${s.height}`;
       const g = m.getContext('2d')!; g.fillStyle = '#0a0c0f'; g.fillRect(0, 0, s.width, s.height);
@@ -73,13 +85,16 @@ export const CanvasStage = forwardRef<CanvasSink, Props>(function CanvasStage({ 
       const counts = toCounts(t.iterations);
       if (counts.length !== t.rect.w * t.rect.h) return;
       const img = new ImageData(colorize(counts, s.maxIter, s.palette), t.rect.w, t.rect.h);
+      tiles.current.set(`${t.rect.x},${t.rect.y}`, img);
       if (reduceRef.current) { m.getContext('2d')!.putImageData(img, t.rect.x, t.rect.y); return; }
       reveals.current.push({ ...t.rect, img, t0: performance.now(), rows: 0 });
       kick();
     },
-  }), [redraw, kick]);
+  }), [redraw, kick, repaintAll]);
 
-  useEffect(() => { grid.current = !done; if (specRef.current) redraw(performance.now()); }, [done, redraw]);
+  // Completion (every tile verified) is an event: make sure the finished image is fully painted, whatever the wipe state was.
+  useEffect(() => { grid.current = !done; if (done) { repaintAll(); reveals.current = []; } if (specRef.current) redraw(performance.now()); }, [done, redraw, repaintAll]);
+  useEffect(() => { const v = () => { if (!document.hidden) repaintAll(); }; document.addEventListener('visibilitychange', v); return () => document.removeEventListener('visibilitychange', v); }, [repaintAll]);
   useEffect(() => () => cancelAnimationFrame(raf.current), []);
 
   return (
