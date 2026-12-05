@@ -144,6 +144,8 @@ async function launchBrowserWorker(roomId, idx = 0, provide = false) {
   // The device owner's consent is local storage state; seed it BEFORE the app loads (same value the consent checkboxes write).
   await send('Page.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('swarm:consent:v1', ${JSON.stringify(JSON.stringify(CONSENT))})` });
+  // --forget-ens: simulate a device that kept its key but lost the stored ENS name (cleared storage entry, 'Forget identity')
+  if (process.argv.includes('--forget-ens')) await send('Page.addScriptToEvaluateOnNewDocument', { source: `if (!sessionStorage.getItem('fe')) { sessionStorage.setItem('fe','1'); Object.keys(localStorage).filter((k) => k.startsWith('swarmos.ens.v1.')).forEach((k) => localStorage.removeItem(k)); }` });
   await send('Page.navigate', { url: provide ? `${URL_}/` : `${URL_}/?room=${roomId}` });
   const waitFor = async (expr, label, ms = 30000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await evalJs(expr)) return; await sleep(200); } fail('browser timeout: ' + label); };
   const clickText = (t, sel = 'button') => evalJs(`(()=>{const e=[...document.querySelectorAll('${sel}')].find(b=>b.textContent.includes(${JSON.stringify(t)})&&!b.disabled);if(e){e.click();return true}return false})()`);
