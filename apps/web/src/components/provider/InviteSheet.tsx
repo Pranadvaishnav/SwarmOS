@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import type { InvitationPublic } from '@swarmos/shared';
-import { fmtToken } from '../../lib/format';
+import { fmtOps, fmtToken } from '../../lib/format';
 import { AgentOrb } from '../swarm/AgentOrb';
 
 function useCountdown(until: number) {
@@ -34,7 +34,7 @@ export function InviteSheet({ inv, waiting, onRespond }: { inv: InvitationPublic
         <dl className="sheet-facts">
           <div><dt>Workload</dt><dd className="mono">{inv.workload}</dd></div>
           <div><dt>Tiles</dt><dd className="mono">{inv.estTiles}</dd></div>
-          <div><dt>Compute</dt><dd className="mono">≈ {inv.estGigaIters.toFixed(2)} GI</dd></div>
+          <div><dt>Compute</dt><dd className="mono">≈ {fmtOps(inv.estGigaIters)}</dd></div>
           <div><dt>Duration</dt><dd className="mono">{inv.estDurationSec != null ? `≈ ${inv.estDurationSec < 1 ? '<1' : Math.round(inv.estDurationSec)} s` : 'unknown'}</dd></div>
         </dl>
         <p className="sheet-reward">Estimated reward ≈ <b className="mono amber">{fmtToken(inv.estReward)} tSWARM</b> <span className="dim">(paid only for verified work)</span></p>

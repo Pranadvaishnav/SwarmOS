@@ -42,7 +42,7 @@ export function OwnerView({ roomId }: { roomId: string }) {
       <main className="owner">
         <div className={'col-main' + (completed ? ' done' : '')}>
           <StatusStrip job={r.job} workers={r.workers} />
-          <SwarmStage orchestrator={r.orchestrator} workers={r.workers} active={active} ping={r.ping} pulses={r.pulses} onPulseDone={r.dropPulse} plan={r.job?.plan ?? null} planKey={r.planKey} toasts={r.toasts} arrivals={r.arrivals} payments={r.payments} directory={r.directory} recruitment={r.recruitment} completed={completed} />
+          <SwarmStage orchestrator={r.orchestrator} workers={r.workers} active={active} ping={r.ping} pulses={r.pulses} onPulseDone={r.dropPulse} plan={r.job?.plan ?? null} planKey={r.planKey} toasts={r.toasts} arrivals={r.arrivals} payments={r.payments} directory={r.directory} recruitment={r.recruitment} completed={completed} jobState={r.job?.state} />
           <AgentPanel job={r.job} plan={r.plan} log={r.log} workers={r.workers} />
           <RecruitPanel recruitment={r.recruitment} directory={r.directory} state={r.job?.state} />
           <PlanPanel plan={r.job?.plan ?? null} workers={r.workers} replan={r.replan} />
@@ -57,9 +57,9 @@ export function OwnerView({ roomId }: { roomId: string }) {
         <aside className="col-side">
           <Composer active={active} ready={live} extra={r.jobExtra} planSummary={r.plan ? `${r.plan.summary} (${r.plan.planner} planner)` : undefined} />
           <WorkloadInputs api={r} disabled={active} />
-          {r.payments.length > 0 && <PaymentsPanel payments={r.payments} infra={r.infra} />}
+          {r.payments.length > 0 && <PaymentsPanel payments={r.payments} infra={r.infra} currentJobId={r.job?.jobId} />}
           <details className="more join-more"><summary>Invite a device directly</summary><JoinPanel roomId={roomId} workerCount={r.workers.length} /></details>
-          {r.payments.length === 0 && <PaymentsPanel payments={r.payments} infra={r.infra} />}
+          {r.payments.length === 0 && <PaymentsPanel payments={r.payments} infra={r.infra} currentJobId={r.job?.jobId} />}
           <AgentLog lines={r.log} />
         </aside>
       </main>

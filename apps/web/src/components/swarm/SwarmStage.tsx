@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import type { JobPlan, PaymentEvent, ProviderPublic, RecruitmentSummary, WorkerPublic } from '@swarmos/shared';
+import type { JobPlan, JobState, PaymentEvent, ProviderPublic, RecruitmentSummary, WorkerPublic } from '@swarmos/shared';
 import type { Pulse, Toast } from '../../lib/useOwnerRoom';
 import { AgentOrb } from './AgentOrb';
 import { WorkerNode } from './WorkerNode';
@@ -25,6 +25,8 @@ interface Props {
   directory?: { count: number; providers: ProviderPublic[] } | null;
   recruitment?: RecruitmentSummary | null;
   completed?: boolean;
+  /** Real job state; drives the empty-stage caption. */
+  jobState?: JobState;
 }
 
 type Pt = { x: number; y: number };
@@ -54,7 +56,7 @@ function whyNot(w: WorkerPublic): string | undefined {
   return undefined;
 }
 
-export function SwarmStage({ orchestrator, workers, active, ping, pulses, onPulseDone, plan, planKey, toasts, arrivals, payments, directory, recruitment, completed }: Props) {
+export function SwarmStage({ orchestrator, workers, active, ping, pulses, onPulseDone, plan, planKey, toasts, arrivals, payments, directory, recruitment, completed, jobState }: Props) {
   const reduce = useReducedMotion();
   const box = useRef<HTMLDivElement>(null);
   const [dim, setDim] = useState({ w: 600, h: 360 });
@@ -171,8 +173,9 @@ export function SwarmStage({ orchestrator, workers, active, ping, pulses, onPuls
 
       {workers.length === 0 && (
         <div className="stage-empty">
-          <strong>Waiting for devices</strong>
-          <span>Devices that accept the agent&apos;s request appear here as nodes. You can also invite one directly.</span>
+          {jobState === 'completed' ? <><strong>Job complete · devices released</strong><span>The devices that contributed were released after settlement.</span></>
+            : jobState === 'recruiting' ? <><strong>Inviting devices…</strong><span>Each device sees the request and chooses to accept or decline.</span></>
+            : <><strong>Waiting for devices</strong><span>Devices that accept the agent&apos;s request appear here as nodes. You can also invite one directly.</span></>}
         </div>
       )}
     </div>
