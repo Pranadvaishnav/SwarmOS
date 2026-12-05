@@ -14,6 +14,7 @@ import { ConsentCard } from './ConsentCard';
 import { Earnings } from './Earnings';
 import { IdentityCard } from './IdentityCard';
 import { LeaveJobButton } from './LeaveJobButton';
+import { WalletPanel } from './WalletPanel';
 import { MeStrip } from './MeStrip';
 import { WorkloadConsent } from './WorkloadConsent';
 
@@ -186,7 +187,7 @@ export function WorkerView({ roomId, session, bench: sessionBench, onStop }: { r
       <main className="wmain">
         <div className="intro">
           <h1>{session ? 'You are recruited' : 'Lend your device to an AI agent'}</h1>
-          <p>{orchestrator ? <>Agent <span className="mono ens">{orchestrator}</span> pays test tokens for spot-checked compute.</> : 'An agent pays test tokens for spot-checked compute.'} {sharing ? 'You can stop anytime.' : 'Nothing starts until you press Start sharing.'}</p>
+          <p>{orchestrator ? <>Agent <span className="mono ens">{orchestrator}</span> pays test tokens for spot-checked compute.</> : 'An agent pays test tokens for spot-checked compute.'} {sharing ? 'You can stop anytime.' : 'Nothing starts until you press Start sharing.'} Scanned this QR in a camera app's built-in browser? That browser has its own wallet; use My Wallet, Backup and restore, to keep one identity across browsers.</p>
         </div>
 
         {err && <div className="banner bad" role="alert">Cannot join this swarm: {status.slice(7)}</div>}
@@ -205,6 +206,7 @@ export function WorkerView({ roomId, session, bench: sessionBench, onStop }: { r
         <details className="more panel-more">
           <summary>Identity, payouts &amp; wallet</summary>
           <div className="more-body">
+            <WalletPanel ensName={me?.identity?.ensName} />
             <IdentityCard me={me} wallet={wallet.current.address} stored={claimed ?? loadStoredEns(wallet.current.address)} onForget={forget} />
             <Earnings me={me} rendered={done} rejected={rejected} payments={payments} />
             {sharing && !session && <ConsentCard ready benching={false} bench={bench} sharing conc={conc} label={label} wake={wake} wakeSupported={wl.supported} wakeHeld={wl.held}

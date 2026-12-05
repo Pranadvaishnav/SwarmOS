@@ -5,6 +5,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { safeErr } from './errors';
+import { AddressIndex } from './addressIndex';
 import { createEnsClient, evaluateIdentity, failedIdentity, type EnsClient } from '@swarmos/ens';
 import { SUPPORTED_WORKLOADS, WORKLOAD_MANDELBROT_V1, type ResolvedIdentity } from '@swarmos/shared';
 
@@ -17,6 +18,10 @@ export class IdentityService {
   readonly disabledReason: string | null;
   readonly defaultPrice: string;
   private queue: Promise<unknown> = Promise.resolve();
+  private index: AddressIndex | null = null;
+  /** Name this issuer already minted for a payout address (a hint; callers must re-resolve and check the payout). */
+  nameFor(address: string): string | undefined { return this.index?.get(address); }
+  remember(address: string, name: string) { this.index?.set(address, name); }
 
   constructor() {
     const rpcUrl = process.env.SEPOLIA_RPC_URL;
@@ -32,6 +37,7 @@ export class IdentityService {
     this.parent = reason ? null : parent;
     this.client = reason ? null : createEnsClient({ rpcUrl: rpcUrl!, privateKey: key, parentName: parent! });
     this.canIssue = !!(this.client && key);
+    if (this.client) this.index = new AddressIndex();
   }
 
   get enabled() { return this.client !== null; }

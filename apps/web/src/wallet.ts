@@ -34,6 +34,37 @@ export function exportWalletKey(): string | null {
   return localStorage.getItem(KEY);
 }
 
+export type ParsedKey = { ok: true; key: string; address: `0x${string}`; pubKey: string } | { ok: false; error: string };
+/** Validate a pasted private key (32-byte hex, optional 0x) and derive its address. Pure: nothing is stored. */
+export function parseKeyHex(input: string): ParsedKey {
+  const k = input.trim().replace(/^0x/i, '').toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(k)) return { ok: false, error: 'A key is exactly 64 hex characters (32 bytes).' };
+  try {
+    const pub = schnorr.getPublicKey(unhex(k));
+    return { ok: true, key: k, pubKey: hex(pub), address: evmAddressFromPubKey(pub).toLowerCase() as `0x${string}` };
+  } catch { return { ok: false, error: 'That is not a valid secp256k1 private key.' }; }
+}
+/**
+ * Replace the stored key with `input` (caller has ALREADY shown the derived address and obtained explicit confirmation).
+ * The previous key is never deleted: it is kept under `swarmos.tachiTestKey.prev.<address>` so it can be restored.
+ */
+export function replaceWalletKey(input: string): ParsedKey {
+  const p = parseKeyHex(input); if (!p.ok) return p;
+  const cur = localStorage.getItem(KEY);
+  if (cur && cur !== p.key && /^[0-9a-f]{64}$/.test(cur)) {
+    const old = parseKeyHex(cur);
+    if (old.ok) localStorage.setItem('swarmos.tachiTestKey.prev.' + old.address, cur);
+  }
+  localStorage.setItem(KEY, p.key);
+  return p;
+}
+/** Sign a 32-byte digest with the stored key (the key never leaves this module). */
+export function signDigest(h: Uint8Array): Uint8Array {
+  const k = localStorage.getItem(KEY);
+  if (!k || !/^[0-9a-f]{64}$/.test(k)) throw new Error('no wallet key');
+  return schnorr.sign(h, unhex(k));
+}
+
 /** Key-ownership proof (DECISIONS #12). `scope` is the roomId (workers) or providerProofScope(providerId) (providers). Signs in place; the key never leaves this module. */
 export function signProof(scope: string, nonce: string): { pubKey: string; sig: string } | null {
   const k = localStorage.getItem(KEY);

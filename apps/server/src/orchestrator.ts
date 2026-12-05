@@ -241,6 +241,8 @@ export class Orchestrator {
     w.provenAddress = claim.payoutAddress.toLowerCase(); w.proofDenied = false;
     const prior = w.pub.identity?.ensName; // placeholder identities carry the device label (no dot): not a name
     let name = claim.ensName ?? (prior?.includes('.') ? prior : undefined);
+    // Lost the stored name but proved the key: reuse the name this issuer already minted for the address (never mint a second one).
+    if (!name) name = ids.nameFor?.(claim.payoutAddress);
     const returning = !!name;
     try {
       if (!name && claim.payoutAddress && ids.canIssue) {
@@ -254,7 +256,7 @@ export class Orchestrator {
         w.pub.identityStatus = 'issuing'; ctx.push();
         ctx.log('identity', `minting ENS identity for ${w.pub.label} under ${ids.parent} (Sepolia)…`);
         const out = claim.workloads ? await ids.issue(w.pub.label, claim.payoutAddress, claim.workloads) : await ids.issue(w.pub.label, claim.payoutAddress);
-        name = out.name;
+        name = out.name; ids.remember?.(claim.payoutAddress, out.name);
         ctx.log('identity', `issued ${out.name}${out.txHash ? ` — tx ${out.txHash} https://sepolia.etherscan.io/tx/${out.txHash}` : ''}`);
       }
       if (!name) { w.pub.identityStatus = 'none'; ctx.push(); return; }
@@ -274,6 +276,7 @@ export class Orchestrator {
         ctx.sync();
         return;
       }
+      if (id.eligible) ids.remember?.(claim.payoutAddress, name); // payout == proven key (checked above): safe to index
       if (returning && id.eligible) ctx.log('identity', `re-verified returning worker ${name} (key proof ok)`);
       w.pub.identity = id;
       w.pub.identityStatus = id.eligible ? 'resolved' : 'failed';
