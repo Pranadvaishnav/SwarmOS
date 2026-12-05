@@ -90,3 +90,12 @@ Public revision `30e448f9493bed5857489c97bba14b0914a3084e` (/api/version). Two c
 
 ## Physical-device test — HUMAN-REPORTED 2026-12-05
 The project owner reported that physical-device testing on the public deployment passed: QR onboarding, ENS identity verification, distributed computation and confirmed Tachi payments. Device models and tx hashes for that run were not provided to the agent, so this entry is the owner's report, not independently verified here.
+
+## AirDrop-style recruitment with Gemini planner — LIVE VERIFIED (local server, branch feature/recruitment @ fe52619) 2026-12-05
+`node --import tsx tests/e2e/loop.mjs --browser --browsers=2 --size=512 --recruit --require-payments` — two fresh browsers opened the app root (no room link, no QR), clicked "Offer computing power" → "Make me available"; the owner created a job; the agent recruited them; each browser clicked "Accept" in the invitation popup.
+- Gemini (`gemini-3.1-flash-lite`) planned over the discovered providers and invited both: "invited browser-6xkt-2497.swarmos.eth (50% planned share, est. reward 0.0157 tSWARM, estimate only): Slightly higher benchmark performance." / "invited browser-ekce-4326.swarmos.eth (50%…): Balanced load distribution for equal price."
+- Recruitment summary: discovered 2, selected 2, invited 2, accepted 2, declined 0, expired 0, recruited 2.
+- 64/64 tiles (two browsers), image identical to local full render, job completed.
+- Payouts (Tachi Signet): browser-ekce-4326 → 0xb6aa42D5569bF3cB981078bd6fD9226dB60A691e https://signet.tachibtcscan.com/tx/4cddff25a534a605858bec01c0e9580c24ae2a6c90a4b16505ff0854b5518131 ; browser-6xkt-2497 → 0x41dA8c3b3291E43a4Feb5f23EC93d84bB9D7168F https://signet.tachibtcscan.com/tx/eb0b7fd3bea4c339b8b1ea2d07edc18fc28d368a75466a2072cb46455a3990d5 (0.01572864 tSWARM each = the invitation's estimate).
+- Architect independent verification: resolve.ts on both names → payout addresses above, eligible=true; verify.ts → both receipts status 1; balances 0.015728 tSWARM each.
+- Earlier backend run (deterministic planner): payouts e63b97f9…24f9 and a792ec41…1cb7, receipts status 1 (architect-verified).
