@@ -60,6 +60,12 @@ describe('planner: workload choice and refusal', () => {
   it('LLM {unsupported} is a refusal, never papered over by a fallback plan', async () => {
     await expect(mk(reply({ unsupported: 'cannot run arbitrary python' })).plan({ prompt: 'run my python', budget: 1, workers: w })).rejects.toThrow('cannot run arbitrary python');
   });
+  it('LLM {unsupported} for a SUPPORTED request (e.g. "no eligible workers") is not a refusal: deterministic plan instead', async () => {
+    const p = await mk(reply({ unsupported: 'No eligible workers available to process the image filter workload.' })).plan({ prompt: 'blur this image', budget: 1, workers: [], upload: IMG });
+    expect(p.planner).toBe('deterministic'); expect(p.spec).toMatchObject({ workload: 'image-filter-v1', op: 'blur', uploadId: IMG.uploadId });
+    expect(p.summary).toContain('LLM declined a supported request');
+    await expect(mk(reply({ unsupported: 'mining is not supported' })).plan({ prompt: 'mine bitcoin for me', budget: 1, workers: w })).rejects.toBeInstanceOf(UnsupportedWorkloadError);
+  });
   it('LLM image spec: upload id and dimensions are forced from the real upload; ops/limits validated', async () => {
     const p = await mk(reply({ spec: { workload: 'image-filter-v1', op: 'blur', blurRadius: 99, tileSize: 9999, uploadId: 'evil', width: 4000, height: 4000 }, strategy: 'balanced', allocations: [{ workerId: 'a', weight: 1, rationale: 'x' }], summary: 's' }))
       .plan({ prompt: 'blur it', budget: 1, workers: w, upload: IMG });

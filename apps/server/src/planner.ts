@@ -278,7 +278,11 @@ export class LlmPlanner implements Planner {
     try { out = JSON.parse(text); } catch { throw new Error('invalid JSON'); }
     if (!out || typeof out !== 'object') throw new Error('invalid JSON');
     if (typeof out.unsupported === 'string' && out.unsupported.trim() && !lockWorkload) {
-      throw new UnsupportedWorkloadError(out.unsupported.trim().slice(0, 240).replace(/[\u0000-\u001f]/g, ' '));
+      const reason = out.unsupported.trim().slice(0, 240).replace(/[\u0000-\u001f]/g, ' ');
+      // A refusal stands only if the deterministic classifier also finds no supported workload. The LLM must not refuse a
+      // supported request (e.g. because no device is eligible yet); then the deterministic planner plans it instead.
+      if ('unsupported' in planWorkload(prompt, upload, lockWorkload)) throw new UnsupportedWorkloadError(reason);
+      throw new Error(`LLM declined a supported request (${reason.slice(0, 80)})`);
     }
     let spec: WorkloadSpec;
     try { spec = sanitizeWorkloadSpec(out.spec, allowed, upload); } catch { throw new Error('spec failed validation'); }

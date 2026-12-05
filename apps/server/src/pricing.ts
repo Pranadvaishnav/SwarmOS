@@ -18,7 +18,10 @@ export const toBaseUnits = (whole: number): bigint => {
 };
 export const formatUnits = (v: bigint, dp = 4): string => {
   const neg = v < 0n; const a = neg ? -v : v;
-  const whole = a / ONE; const frac = (a % ONE).toString().padStart(18, '0').slice(0, dp).replace(/0+$/, '');
+  const whole = a / ONE; const all = (a % ONE).toString().padStart(18, '0');
+  let frac = all.slice(0, dp).replace(/0+$/, '');
+  // A small non-zero amount must never print as "0": extend to two significant digits.
+  if (a > 0n && whole === 0n && !frac) { const nz = all.search(/[1-9]/); frac = all.slice(0, Math.min(18, nz + 2)).replace(/0+$/, ''); }
   return (neg ? '-' : '') + whole.toString() + (frac ? '.' + frac : '');
 };
 

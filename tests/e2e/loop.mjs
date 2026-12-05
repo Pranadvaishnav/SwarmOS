@@ -55,7 +55,7 @@ const emitAck = (s, ev, ...a) => new Promise((res) => s.emit(ev, ...a, res));
 
 async function startServer() {
   if (EXT) { if (!(await fetch(URL_ + '/healthz')).ok) fail('external server unhealthy'); console.log('using existing server', URL_); return; }
-  const p = spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/index.ts'], { env: { ...process.env, PORT: String(PORT), ...(DROP || WL || (RECRUIT && process.argv.includes('--deterministic')) ? { GEMINI_API_KEY: '', ANTHROPIC_API_KEY: '' } : {}) } /* drop-one (and --recruit --deterministic) use the deterministic planner so job size is predictable; --recruit otherwise uses the live LLM planner */, stdio: 'inherit' });
+  const p = spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/index.ts'], { env: { ...process.env, PORT: String(PORT), ...(DROP || ((RECRUIT || WL) && process.argv.includes('--deterministic')) ? { GEMINI_API_KEY: '', ANTHROPIC_API_KEY: '' } : {}) } /* drop-one (and --recruit --deterministic) use the deterministic planner so job size is predictable; --recruit otherwise uses the live LLM planner */, stdio: 'inherit' });
   procs.push(p);
   for (let i = 0; i < 50; i++) { try { if ((await fetch(URL_ + '/healthz')).ok) return; } catch {} await sleep(200); }
   fail('server did not start');
@@ -218,6 +218,8 @@ async function main() {
   }
   if (!RECRUIT) for (let i = 0; i < 150 && sharing.size < need; i++) await sleep(100);
   if (WL && !RECRUIT) { for (let i = 0; i < 100 && consented.size < need; i++) await sleep(100); if (consented.size < need) fail(`only ${consented.size}/${need} workers declared consent for ${CONSENT[1]}`); console.log(`consent: ${consented.size} worker(s) consented to ${CONSENT[1]}`); }
+  // With ENS on, eligibility is the ENS `swarmos.workloads` record: wait until a consent change has been published (Sepolia tx).
+  if (WL && !RECRUIT && idents.size) { const has = () => [...idents.values()].filter((i) => i.workloads?.includes(CONSENT[1])).length; for (let i = 0; i < 1200 && has() < need; i++) await sleep(100); console.log(`ENS: ${has()}/${need} worker identities advertise ${CONSENT[1]}`); if (has() < need) fail(`ENS records do not advertise ${CONSENT[1]}`); }
   if (!RECRUIT && sharing.size < need) fail(`only ${sharing.size}/${need} sharing workers appeared`);
   if (infra.ens.enabled && !RECRUIT) { // ENS-gated: wait for live subname issuance + resolution (Sepolia txs, serialized)
     for (let i = 0; i < 2400 && idents.size < need; i++) await sleep(100);
