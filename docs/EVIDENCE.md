@@ -99,3 +99,8 @@ The project owner reported that physical-device testing on the public deployment
 - Payouts (Tachi Signet): browser-ekce-4326 → 0xb6aa42D5569bF3cB981078bd6fD9226dB60A691e https://signet.tachibtcscan.com/tx/4cddff25a534a605858bec01c0e9580c24ae2a6c90a4b16505ff0854b5518131 ; browser-6xkt-2497 → 0x41dA8c3b3291E43a4Feb5f23EC93d84bB9D7168F https://signet.tachibtcscan.com/tx/eb0b7fd3bea4c339b8b1ea2d07edc18fc28d368a75466a2072cb46455a3990d5 (0.01572864 tSWARM each = the invitation's estimate).
 - Architect independent verification: resolve.ts on both names → payout addresses above, eligible=true; verify.ts → both receipts status 1; balances 0.015728 tSWARM each.
 - Earlier backend run (deterministic planner): payouts e63b97f9…24f9 and a792ec41…1cb7, receipts status 1 (architect-verified).
+
+## Final pre-merge regression (feature/recruitment @ f089d5a) — 2026-12-05
+- Unit/integration: compute 5, ens 19, tachi 6, server 154 — all pass; typecheck clean. Security: adversarial.mjs 121 PASS / 0 FAIL / 6 INFO; payments.mjs 12/12; recruit.mjs 26/26 (tests/security/REPORT.md "Recruitment": R-1, R-2 fixed; R-3..R-6 info).
+- QR regression (2 browsers, live ENS + Tachi): 64/64, identical image, payouts https://signet.tachibtcscan.com/tx/cb40314b358dd74db1cf16c303eafdf9d2aef4a07552e811915e2008866e812f and https://signet.tachibtcscan.com/tx/b545f65c3cca1530e0fb1ccd9e02142465895e9a01754f9a185cbefd40d34c80
+- Recruitment (2 browsers, Gemini planner, live ENS + Tachi): invited 2 / accepted 2 / recruited 2; 64/64, identical image; payouts https://signet.tachibtcscan.com/tx/19e73bfd68651edffdd01f65ffadbb56827f39966ddc31b2948f9a0b2fa397cc and https://signet.tachibtcscan.com/tx/50af462a46cdb13f4cf7916dcb6a1449df3bce536243558da183b6fc64cedfff
