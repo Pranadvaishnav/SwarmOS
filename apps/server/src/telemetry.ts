@@ -5,9 +5,9 @@
  */
 import type { DeviceContribution, JobPhaseTimings } from '@swarmos/shared';
 
-type Span = 'plan' | 'recruit' | 'ensVerify' | 'escrow' | 'settle' | 'verify';
+type Span = 'plan' | 'recruit' | 'window' | 'reserve' | 'ensVerify' | 'escrow' | 'settle' | 'verify';
 const SPAN_FIELD: Record<Span, keyof JobPhaseTimings> = {
-  plan: 'planMs', recruit: 'recruitMs', ensVerify: 'ensVerifyMs', escrow: 'escrowMs', settle: 'settleMs', verify: 'verifyMs',
+  plan: 'planMs', recruit: 'recruitMs', window: 'recruitWindowMs', reserve: 'escrowReserveMs', ensVerify: 'ensVerifyMs', escrow: 'escrowMs', settle: 'settleMs', verify: 'verifyMs',
 };
 
 interface Dev { ensName: string | null; units: number; ops: number; selfMs: number; overheadMs: number; earned: bigint }
@@ -17,6 +17,7 @@ export class JobTelemetry {
   private open = new Map<Span, number>();
   private sums = new Map<Span, number>();
   private firstAssign?: number;
+  private runAt?: number;
   private lastAccept?: number;
   private doneAt?: number;
   private assigns = new Map<string, { workerId: string; at: number }>();
@@ -56,12 +57,15 @@ export class JobTelemetry {
   }
   revoked(assignmentId: string) { this.assigns.delete(assignmentId); }
   paid(workerId: string, amount: bigint) { const d = this.devs.get(workerId); if (d) d.earned += amount; }
+  /** Job entered `running` (dispatch can start). */
+  running() { this.runAt ??= this.now(); }
   /** Job reached `completed` (all units verified). Freezes totalMs. */
   completed() { this.doneAt ??= this.now(); }
 
   phases(): JobPhaseTimings {
     const out: JobPhaseTimings = {};
     for (const [s, f] of Object.entries(SPAN_FIELD) as [Span, keyof JobPhaseTimings][]) if (this.sums.has(s)) out[f] = Math.round(this.sums.get(s)!);
+    if (this.firstAssign !== undefined && this.runAt !== undefined) out.dispatchMs = Math.round(Math.max(0, this.firstAssign - this.runAt));
     if (this.firstAssign !== undefined && this.lastAccept !== undefined) out.computeMs = Math.round(this.lastAccept - this.firstAssign);
     if (this.doneAt !== undefined) out.totalMs = Math.round(this.doneAt - this.t0);
     return out;

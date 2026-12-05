@@ -527,7 +527,7 @@ export class Orchestrator {
     const tel = new JobTelemetry(() => this.now());
     const escrowing = !!(this.settlement?.enabled && this.identity?.enabled);
     if (escrowing) {
-      const why = await this.settlement!.reserveEscrow(budgetUnits);
+      const why = await tel.timed('reserve', () => this.settlement!.reserveEscrow(budgetUnits));
       if (why) { this.limiter.forget(room.id, slot); this.log(room, 'warn', why); return { ok: false, error: why }; }
     }
     const release = () => { if (escrowing) this.settlement!.releaseEscrow(budgetUnits); };
@@ -634,7 +634,7 @@ export class Orchestrator {
       );
     }
     run.sched = new Scheduler(plan.spec, rects);
-    run.pub.plan = plan; run.pub.totalTiles = rects.length; run.pub.state = 'running'; run.pub.startedAt = Date.now();
+    tel.running(); run.pub.plan = plan; run.pub.totalTiles = rects.length; run.pub.state = 'running'; run.pub.startedAt = Date.now();
     this.log(room, 'plan', `${plan.planner} planner: ${plan.summary} -> ${rects.length} tiles`);
     this.toAll(room, EV.jobPlanned, plan);
     this.pushJob(room);
@@ -669,7 +669,7 @@ export class Orchestrator {
         run.pub.recruitment!.windowEndsAt = Date.now() + this.recruiter.windowMs;
         const ids = this.inviteRound(room, run, plan, rects, picks);
         if (!ids.length) continue;
-        await this.recruiter.awaitDone(ids); // closes early when everyone responded; timers bound the wait
+        await run.tel!.timed('window', () => this.recruiter.awaitDone(ids)); // closes early when everyone responded; timers bound the wait
         if (run.pub.state !== 'recruiting') return 'cancelled while recruiting';
         await this.joinAccepted(room, run, ids);
         if (run.pub.state !== 'recruiting') return 'cancelled while recruiting';

@@ -148,7 +148,10 @@ export const WorkloadConsentSchema = z.array(z.enum(V3_WORKLOADS)).min(1).max(V3
 /** Wall-clock phase durations measured by the coordinator, ms. Absent = not measured for this job. */
 export interface JobPhaseTimings {
   planMs?: number;        // LLM/deterministic planning
-  recruitMs?: number;     // invitations out → last accepted provider joined
+  recruitMs?: number;     // invitations out → last accepted provider joined (includes recruitWindowMs and the join-time ENS re-verification)
+  recruitWindowMs?: number; // invitation sent → every invited device answered or the window closed
+  escrowReserveMs?: number; // allowance/balance read to reserve escrow capacity, before planning
+  dispatchMs?: number;    // job running → first assignment emitted (readiness hold, scheduler)
   ensVerifyMs?: number;   // total time spent in live ENS resolution for this job
   escrowMs?: number;      // escrow tx submit → receipt
   computeMs?: number;     // first assignment → last accepted unit

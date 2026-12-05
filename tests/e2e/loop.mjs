@@ -24,6 +24,7 @@ const arg = (k, d) => Number(process.argv.find((a) => a.startsWith(`--${k}=`))?.
 const NB = BROWSER ? arg('browsers', 1) : 0;
 const DROP = process.argv.includes('--drop-one');
 const RECRUIT = process.argv.includes('--recruit');
+const TELEMETRY = process.argv.includes('--telemetry'); // print the server's measured phase timings + per-device contributions
 const W = arg('size', DROP ? 3072 : 512), H = arg('size', DROP ? 3072 : 512);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const procs = [];
@@ -165,7 +166,7 @@ async function main() {
   owner.on('task:reassigned', (e) => reassigned.push(e));
   const completed = new Promise((r) => owner.on('job:completed', r));
   const logs = diagLogs; owner.on('agent:log', (l) => logs.push(l));
-  let finalState = null; owner.on('job:updated', (j) => { if (j?.state) finalState = j.state; });
+  let finalState = null; let latestJob = null; owner.on('job:updated', (j) => { if (j?.state) { finalState = j.state; latestJob = j; } });
 
   const sharing = new Set();
   const idents = new Map(); const caps = new Map();
@@ -228,6 +229,17 @@ async function main() {
   console.log(`tiles accepted ${accepted}/${job.totalTiles}, state ${job.state}, wall ${job.metrics?.wallMs} ms, workers ${workerIds.size}`);
   console.log('assembled image identical to local full render:', identical);
   if (tileTimes.length) { const gaps = tileTimes.slice(1).map((t, i) => t - tileTimes[i]).sort((a, b) => b - a); console.log(`timeline: job:create→first tile ${tileTimes[0] - jobT0} ms, first→last tile ${tileTimes.at(-1) - tileTimes[0]} ms, largest gaps ${gaps.slice(0, 5).join(',')} ms`); }
+  if (TELEMETRY) {
+    // settlement phases arrive after job:completed (job:updated carries them); wait briefly if settlement is on
+    if (infra.settlement.enabled) for (let i = 0; i < 1800 && finalState !== 'completed' && finalState !== 'failed'; i++) await sleep(100);
+    const m = (latestJob ?? job).metrics;
+    console.log('TELEMETRY phases (coordinator-measured, ms):', JSON.stringify(m?.phases ?? {}));
+    for (const c of m?.contributions ?? []) console.log(`TELEMETRY device ${c.workerId} ${c.ensName ?? '-'}: verifiedUnits ${c.verifiedUnits}, verifiedOps ${c.verifiedOps}, selfReportedComputeMs ${c.selfReportedComputeMs}, overheadMs ${c.overheadMs} (${c.verifiedUnits ? Math.round(c.overheadMs / c.verifiedUnits) : 0} per unit; network+queueing), earned ${c.earned}`);
+    if ((latestJob ?? job).settlement) console.log('TELEMETRY settlement:', JSON.stringify((latestJob ?? job).settlement));
+    for (const l of logs.filter((l) => l.kind === 'warn' && /returned to queue|rejected/.test(l.text))) console.log('TELEMETRY recovery:', l.text.slice(0, 160));
+    if (logs.some((l) => /returned to queue/.test(l.text))) for (const l of logs.filter((l) => l.kind === 'assign' || l.kind === 'warn' || l.kind === 'verify').slice(-24)) console.log('TELEMETRY log', l.t - jobT0, l.kind, l.text.slice(0, 120));
+    console.log('TELEMETRY_JSON', JSON.stringify({ wallMs: job.metrics?.wallMs, firstTileMs: tileTimes.length ? tileTimes[0] - jobT0 : null, spreadMs: tileTimes.length ? tileTimes.at(-1) - tileTimes[0] : null, phases: m?.phases ?? {}, contributions: m?.contributions ?? [] }));
+  }
   console.log('log tail:', logs.slice(-3).map((l) => l.kind + ': ' + l.text).join(' | '));
   if (nw) console.log('node worker computed', nw.count(), 'tiles');
   console.log('per-worker:', JSON.stringify(job.metrics?.perWorker));
