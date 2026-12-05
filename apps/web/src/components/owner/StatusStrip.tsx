@@ -16,6 +16,8 @@ export function StatusStrip({ job, workers }: { job: JobPublic | null; workers: 
   const working = workers.filter((w) => w.activeTasks > 0).length;
   const wall = job?.metrics ? job.metrics.wallMs : job?.startedAt ? (job.finishedAt ?? now) - job.startedAt : null;
   const budget = job?.plan?.budget;
+  // After completion the devices are released; show who actually contributed (coordinator-verified units).
+  const contributed = job?.state === 'completed' && job.metrics ? (job.metrics.contributions ?? Object.keys(job.metrics.perWorker)).length : null;
 
   return (
     <dl className="strip" aria-label="Job status">
@@ -31,7 +33,7 @@ export function StatusStrip({ job, workers }: { job: JobPublic | null; workers: 
       </div>
       <div className="cell">
         <dt>Workers</dt>
-        <dd className="mono"><b className={working ? 'accent' : ''}>{working}</b> working / {available} available</dd>
+        <dd className="mono">{contributed != null ? <><b className="emerald">{contributed}</b> contributed</> : <><b className={working ? 'accent' : ''}>{working}</b> working / {available} available</>}</dd>
       </div>
       <div className="cell">
         <dt>Wall time</dt>

@@ -181,3 +181,7 @@ html.page-hidden *, html.page-hidden *::before, html.page-hidden *::after { anim
 
 .cv-slot[hidden] { display: none; }
 .out canvas[aria-label^="Heatmap"] { min-width: min(100%, 288px); image-rendering: pixelated !important; }
+.pay-group { display: flex; flex-direction: column; gap: 6px; }
+.pay-group h3 { margin: 0; font-weight: 500; }
+.pay-group + .pay-group { padding-top: 6px; border-top: 1px solid var(--line); }
+.emerald { color: var(--emerald); }

@@ -45,3 +45,13 @@ export function plannerLabel(p: { kind: 'llm' | 'deterministic'; model: string |
   const m = p.model ?? '';
   return m.startsWith('gemini') ? `Gemini (${m})` : m ? `LLM (${m})` : 'LLM';
 }
+
+/** Adaptive operation count from estimated giga-iterations (1 GI = 1e9 ops): "4.7 M ops", "0.59 G ops". */
+export function fmtOps(gigaIters: number): string {
+  const v = gigaIters * 1e9;
+  if (!isFinite(v) || v <= 0) return '0 ops';
+  if (v >= 1e8) return (v / 1e9).toFixed(2) + ' G ops';
+  if (v >= 1e6) return (v / 1e6).toFixed(1) + ' M ops';
+  if (v >= 1e3) return (v / 1e3).toFixed(1) + ' K ops';
+  return Math.round(v) + ' ops';
+}
