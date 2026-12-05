@@ -343,7 +343,14 @@ export class Orchestrator {
       if (!p || p.socketId !== inv.socketId || p.invitationId !== id) { this.recruiter.cancel(id, 'provider no longer available'); continue; }
       let verdict: string | null = null; let fresh = p.rec.pub.identity;
       if (this.identity?.enabled) {
-        const r = name ? await this.identity.resolve(name, true).catch((e) => failedIdentity(name, 'resolution error: ' + safeErr(e), 'sepolia', Date.now())) : null;
+        const live = (n: string) => this.identity!.resolve(n, true).catch((e) => failedIdentity(n, 'resolution error: ' + safeErr(e), 'sepolia', Date.now()));
+        let r = name ? await live(name) : null;
+        // This name resolved eligible at discovery moments ago; an ineligible read now is usually a lagging
+        // load-balanced RPC node (fresh subname). Re-read live ENS a few times; never overrides a payout mismatch.
+        for (let i = 0; i < 3 && name && r && !r.eligible; i++) {
+          await new Promise((res) => setTimeout(res, this.opts.issueResolveRetryMs ?? 1500));
+          r = await live(name);
+        }
         if (!r || !r.eligible) verdict = `ENS re-verification failed: ${r?.reason ?? 'no ENS name'}`;
         else if (r.payoutAddress?.toLowerCase() !== p.rec.provenAddress) verdict = 'ENS ownership proof failed';
         else if (!r.workloads.includes(WORKLOAD_MANDELBROT_V1)) verdict = 'ENS record does not advertise mandelbrot-v1';

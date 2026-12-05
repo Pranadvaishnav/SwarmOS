@@ -96,6 +96,19 @@ describe('providers: presence + identity', () => {
     expect(w.orch.recruiter.pub(inv.invitationId)).toMatchObject({ state: 'cancelled' });
     expect(w.orch.recruiter.pub(inv.invitationId)!.reason).toContain('ENS re-verification failed');
   });
+  it('a lagging RPC read at join (fresh subname) is re-read from live ENS; the provider joins once records are visible', async () => {
+    const w = world(); const r = w.owner();
+    const p = await w.provider('s1'); const j = startJob(w, r); const inv = await waitInvite(w, 's1');
+    const name = w.orch.registry.get(p.id)!.rec.pub.identity!.ensName;
+    w.eligibleOverride.set(name, 'swarmos.price missing or not an integer');
+    const orig = w.identity.resolve.getMockImplementation();
+    let stale = 2; // two stale reads, then the node catches up
+    w.identity.resolve.mockImplementation(async (n: string) => { const out = await orig(n); if (n === name && stale-- <= 1) w.eligibleOverride.delete(name); return out; });
+    w.orch.providerRespond('s1', inv.invitationId, true);
+    await j;
+    expect(w.orch.recruiter.pub(inv.invitationId)).toMatchObject({ state: 'accepted' });
+    expect(r.workers.has(p.id)).toBe(true);
+  });
   it('availability off removes presence immediately and declines its pending invitation', async () => {
     const w = world(); const r = w.owner();
     const p = await w.provider('s1'); const j = startJob(w, r);
