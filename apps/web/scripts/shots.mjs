@@ -28,7 +28,7 @@ async function launch(w, h, mobile) {
   await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: mobile ? 2 : 1, mobile });
   const ev = async (x) => (await send('Runtime.evaluate', { expression: x, returnByValue: true, awaitPromise: true })).result?.result?.value;
   const api = {
-    ev, goto: (u) => send('Page.navigate', { url: u }),
+    send, ev, goto: (u) => send('Page.navigate', { url: u }),
     waitFor: async (x, label, ms = 60000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await ev(x)) return true; await sleep(150); } console.log('timeout waiting for', label); return false; },
     click: (txt, sel = 'button') => ev(`(()=>{const e=[...document.querySelectorAll('${sel}')].find(b=>b.textContent.includes(${JSON.stringify(txt)})&&!b.disabled);if(e){e.click();return true}return false})()`),
     shot: async (name, full = false) => { const r = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: full, ...(full ? { fromSurface: true } : {}) }); writeFileSync(path.join(OUT, name), Buffer.from(r.result.data, 'base64')); console.log('saved', name); },
@@ -37,8 +37,11 @@ async function launch(w, h, mobile) {
 }
 
 const sizes = { desktop: [1440, 900, false], phone: [390, 844, true] };
+const only = arg('only', '');
 for (const [k, [w, h, m]] of Object.entries(sizes)) {
+  if (only && only !== k) continue;
   const owner = await launch(w, h, m), prov = await launch(w, h, m);
+  if (arg('throttle', '')) await owner.send('Emulation.setCPUThrottlingRate', { rate: +arg('throttle') });
   await owner.goto(URL_ + '/'); await owner.waitFor(`!!document.querySelector('h1')`, 'landing'); await sleep(1500);
   await owner.shot(`v3-landing-${k}.png`);
   await owner.shot(`v3-landing-${k}-full.png`, true);
@@ -66,6 +69,8 @@ for (const [k, [w, h, m]] of Object.entries(sizes)) {
     await sleep(120);
   }
   await owner.waitFor(`document.body.textContent.includes('Job complete')`, 'completion', 120000); await sleep(1500);
+  // blank-tile check: count canvas pixels still at the untouched background colour
+  console.log('BLANK-CHECK', k, await owner.ev(`(()=>{const c=document.querySelector('.canvas-wrap canvas');const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let n=0;for(let i=0;i<d.length;i+=4)if(d[i]===10&&d[i+1]===12&&d[i+2]===15)n++;let z=0;for(let y=0;y<40;y++)for(let x=0;x<500;x++){const i=(y*c.width+x)*4;if(d[i]+d[i+1]+d[i+2]<12)z++}return n+' of '+(d.length/4)+' topleft-black '+z})()`));
   await owner.shot(`v3-owner-completed-${k}.png`); await owner.shot(`v3-owner-completed-${k}-full.png`, true);
   await prov.shot(`v3-worker-${k}.png`);
   cleanup(); procs.length = 0; dirs.length = 0;

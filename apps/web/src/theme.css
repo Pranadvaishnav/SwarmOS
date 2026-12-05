@@ -145,3 +145,7 @@ html.page-hidden *, html.page-hidden *::before, html.page-hidden *::after { anim
   .infra ul { gap: 5px; }
   .disc-node em { max-width: 56px; }
 }
+/* .panel.flat zeroes padding; boxed panels need it back */
+.panel.flat.summary { padding: 16px 18px 18px; }
+.panel.flat.agentp { padding: 14px 18px; }
+@media (max-width: 700px) { .panel.flat.summary, .panel.flat.agentp { padding: 14px; } }
