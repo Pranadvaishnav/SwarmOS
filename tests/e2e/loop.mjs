@@ -148,12 +148,13 @@ async function main() {
   if (!room.ok) fail('room:create');
   console.log('room', room.roomId);
   const acceptedRects = []; let killed = false, killedAt = 0, victim = null; const reassigned = [];
+  const tileTimes = []; let jobT0 = 0;
   let assembled = new Uint16Array(W * H); let accepted = 0; const workerIds = new Set(); let spec;
   owner.on('job:planned', (p) => { spec = p.spec; assembled = new Uint16Array(spec.width * spec.height); }); // the planner may choose its own dimensions
   owner.on('tile:accepted', (t) => {
     const b = t.iterations; const c = b instanceof ArrayBuffer ? new Uint16Array(b) : new Uint16Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
     for (let j = 0; j < t.rect.h; j++) assembled.set(c.subarray(j * t.rect.w, (j + 1) * t.rect.w), (t.rect.y + j) * spec.width + t.rect.x);
-    accepted++; workerIds.add(t.workerId);
+    accepted++; workerIds.add(t.workerId); tileTimes.push(Date.now());
     acceptedRects.push({ workerId: t.workerId, rect: t.rect });
     if (DROP && !killed && browsers.length && t.workerId === browsers[0].workerId) {
       killed = true; killedAt = accepted; victim = t.workerId;
@@ -215,6 +216,7 @@ async function main() {
   // recruit mode: devices click "Accept" on the invitation popup (class texts per apps/web InviteSheet)
   let acceptTimer = null; const clicked = new Set();
   if (RECRUIT) acceptTimer = setInterval(() => { browsers.forEach(async (b, i) => { try { if (await b.clickText('Accept')) { if (!clicked.has(i)) console.log(`RECRUIT: browser ${i} clicked Accept`); clicked.add(i); } } catch {} }); }, 400);
+  jobT0 = Date.now();
   const r = await emitAck(owner, 'job:create', { prompt: DROP ? `${W}x${H} seahorse 2000 iterations ember` : RECRUIT ? `${W}x${H} seahorse 600 iterations ember` : `${W}x${H} quick ember`, budget: 5, ...(RECRUIT ? { recruit: true } : {}) });
   if (!r.ok) fail('job:create ' + r.error);
   const job = await Promise.race([completed, sleep(180000).then(() => null)]);
@@ -225,6 +227,7 @@ async function main() {
   console.log(`mode: ${BROWSER ? 'REAL BROWSER worker (CDP)' : 'Node-client integration test (NOT a browser)'}`);
   console.log(`tiles accepted ${accepted}/${job.totalTiles}, state ${job.state}, wall ${job.metrics?.wallMs} ms, workers ${workerIds.size}`);
   console.log('assembled image identical to local full render:', identical);
+  if (tileTimes.length) { const gaps = tileTimes.slice(1).map((t, i) => t - tileTimes[i]).sort((a, b) => b - a); console.log(`timeline: job:create→first tile ${tileTimes[0] - jobT0} ms, first→last tile ${tileTimes.at(-1) - tileTimes[0]} ms, largest gaps ${gaps.slice(0, 5).join(',')} ms`); }
   console.log('log tail:', logs.slice(-3).map((l) => l.kind + ': ' + l.text).join(' | '));
   if (nw) console.log('node worker computed', nw.count(), 'tiles');
   console.log('per-worker:', JSON.stringify(job.metrics?.perWorker));
