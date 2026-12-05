@@ -17,6 +17,7 @@ import { IdentityService } from './identity';
 import { SettlementService } from './settlement';
 import { Journal } from './journal';
 import { PacketLimiter } from './ratelimit';
+import { mountWalletApi } from './walletApi';
 import { mountUploadRoute } from './uploads';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -50,7 +51,8 @@ const io = new Server(server, { maxHttpBufferSize: 2 * 1024 * 1024, cors: { orig
 const rooms = new RoomManager();
 const planner = createPlanner();
 const identity = new IdentityService();
-const settlement = new SettlementService(repoRoot, new Journal());
+const journal = new Journal();
+const settlement = new SettlementService(repoRoot, journal);
 if (settlement.enabled) {
   settlement.onResolved = (e) => orch.resolvePayment(e);
   setInterval(() => void settlement.recoverJournal((k, t) => console.log(`[journal:${k}]`, t)), 120_000).unref();
@@ -86,6 +88,7 @@ orch.registry.onChange = () => {
   dirTimer.unref?.();
 };
 setInterval(() => orch.sweepProviders(), 5_000).unref();
+mountWalletApi(app, { rpcUrl: process.env.TACHI_RPC_URL ?? 'https://rpc-signet.tachibtc.com', token: settlement.deployment?.token ?? null, journal: () => journal.load() });
 app.get('/api/infra', (_q, r) => r.json(rooms.infra!()));
 
 interface SockData { roomId?: string; role?: 'owner' | 'worker'; workerId?: string; bucket: PacketLimiter }

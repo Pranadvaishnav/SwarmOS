@@ -9,6 +9,7 @@ import { Spinner } from '../swarm/icons';
 import { PaymentList } from '../swarm/PaymentList';
 import { WorkerView } from '../worker/WorkerView';
 import { InviteSheet } from './InviteSheet';
+import { WalletPanel } from '../worker/WalletPanel';
 
 function idState(p: ProviderPublic | null): { kind: 'pending' | 'verified' | 'ineligible' | 'none'; label: string } {
   if (!p) return { kind: 'pending', label: 'registering' };
@@ -111,6 +112,7 @@ export function ProviderView() {
               <summary>Authorized workloads: {(pv.consent ?? []).map((w) => WORKLOAD_CONSENT_TEXT[w]?.name ?? w).join(', ')}</summary>
               <WorkloadConsent value={pv.consent} onSet={pv.setConsent} />
             </details>
+            <details className="more consent-fold"><summary>My Wallet</summary><WalletPanel ensName={me?.ensName} /></details>
             <p className="note center">Status from the coordinator: {me ? me.status : 'registering'}. Heartbeats keep you listed; closing this tab removes you.</p>
           </>
         )}

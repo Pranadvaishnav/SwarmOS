@@ -1,30 +1,8 @@
-import { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { WorkerPublic } from '@swarmos/shared';
 import { shortHex } from '../../lib/format';
-import { exportWalletKey } from '../../wallet';
 import { IdentityBadge } from '../swarm/IdentityBadge';
 import { Spinner } from '../swarm/icons';
-
-function Wallet({ address }: { address: string }) {
-  const [key, setKey] = useState<string | null>(null);
-  const [ask, setAsk] = useState(false);
-  return (
-    <div className="wallet">
-      <span className="eyebrow">Your payout wallet</span>
-      <span className="mono" title={address}>{shortHex(address, 8, 6)}</span>
-      <p className="testnote">Test assets only. This wallet is generated in your browser and the key never leaves it (browser storage is not secure; never put real funds here).</p>
-      {key == null && !ask && <button type="button" className="linkbtn" onClick={() => setAsk(true)}>Export key</button>}
-      {ask && key == null && (
-        <div className="warnbox" role="alert">
-          <p>Anyone with this key controls this wallet. Never share it; use for test assets only.</p>
-          <div className="row"><button type="button" className="btn" onClick={() => setKey(exportWalletKey() ?? '')}>Reveal key</button><button type="button" className="btn" onClick={() => setAsk(false)}>Cancel</button></div>
-        </div>
-      )}
-      {key != null && <div className="warnbox"><code className="mono keybox">{key || 'no key found'}</code><button type="button" className="linkbtn" onClick={() => { setKey(null); setAsk(false); }}>Hide</button></div>}
-    </div>
-  );
-}
 
 export function IdentityCard({ me, wallet, stored, onForget }: { me: WorkerPublic | null; wallet: string; stored: string | null; onForget: () => void }) {
   const issuing = me?.identityStatus === 'issuing' || me?.identityStatus === 'resolving';
@@ -56,9 +34,8 @@ export function IdentityCard({ me, wallet, stored, onForget }: { me: WorkerPubli
         </>
       )}
       {stored && (
-        <p className="note">This device remembers <span className="mono">{stored}</span> for this wallet and re-claims it next time. <button type="button" className="linkbtn" onClick={onForget}>Forget identity</button> (a new name will be issued next session).</p>
+        <p className="note">This device remembers <span className="mono">{stored}</span> for this wallet and re-claims it next time. <button type="button" className="linkbtn" onClick={onForget}>Forget identity</button> (the coordinator still maps your proven key to the same name, so no second name is minted).</p>
       )}
-      <Wallet address={wallet} />
     </section>
   );
 }
