@@ -63,7 +63,7 @@ V3 evidence is local (one machine, live ENS Sepolia, Tachi Signet and Gemini, he
 | Automated tests: `npm test` 301 pass, typecheck clean | Done (local) | EVIDENCE.md "V3 integration" |
 | Security suites against V3: adversarial 121 PASS / 0 FAIL / 6 INFO; payments 12/0; recruit 26/0 | Done (local) | SECURITY.md "V3 integration run" |
 | Physical multi-device run on V3 | Pending. Not recorded | EVIDENCE.md (only a V2 run is human-reported) |
-| **Public V3 deployment** (Railway, `/api/version` shows the V3 commit, public V3 paid run) | **Pending (architect)** | README placeholder `PUBLIC V3 RUN`; EVIDENCE.md |
+| **Public V3 deployment** (Railway, `/api/version` shows the V3 commit, public V3 paid run) | **Done.** `/api/version` = `8690e83`; public recruitment (Mandelbrot) and public image-filter runs paid and independently verified | README "Live evidence"; EVIDENCE.md "V3 public deployment" |
 | Demo video (3 to 4 min, V3 order) | Pending (human). Script is in `docs/DEMO_SCRIPT.md` | `docs/DEMO_SCRIPT.md` |
 
 ## General

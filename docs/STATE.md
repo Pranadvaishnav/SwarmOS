@@ -1,23 +1,20 @@
 # SwarmOS — current state
 
-Updated 2026-12-05. Deadline: 2026-12-06 17:30 IST (12:00 UTC).
-
-## Milestones (all LIVE VERIFIED, evidence in EVIDENCE.md)
-- A two-browser compute (local + public).
-- B ENS live: swarmos.eth (Sepolia ENSv2), orchestrator + worker subnames, records, scoped-permission demo.
-- C Tachi live: VTXO boarding, tSWARM + SwarmSettlement, smoke (payout, refund, duplicate revert).
-- D full paid flow, local and public; worker failure recovery (--drop-one).
-- Key-ownership proof + returning-worker ENS re-claim (public, 30e448f).
-- AirDrop-style recruitment (DECISIONS #13): local with Gemini; public at 77ae2af and re-verified at 0ee371f (join ENS re-read fix). Physical devices: owner reports all 11 checklist items passed.
+Updated 2026-12-05 ~22:45 IST. Internal target 2026-12-06 22:30 IST; final deadline 2026-12-07 05:30 IST.
 
 ## Deployed
-- https://swarmos-production.up.railway.app — V2 known-good = 0ee371f (tag v2-known-good), /api/version verified.
-- GitHub: https://github.com/Pranadvaishnav/SwarmOS (main pushed; feature/recruitment frozen at 58c2600).
+- https://swarmos-production.up.railway.app — V3, `/api/version` = `8690e83` (merge of `v3` into `main`). ENS issuing, Tachi enabled, Gemini planner. Escrow capacity 400 tSWARM (bounded allowance).
+- GitHub https://github.com/Pranadvaishnav/SwarmOS: `main` = V3; branch `v3` kept; rollback tag `v2-known-good` (V2 server 0ee371f).
+
+## Milestones (LIVE VERIFIED, evidence in EVIDENCE.md)
+- V2: compute, ENS identities + key proof, Tachi escrow/payout/refund, AirDrop-style recruitment, returning identity (public + owner's physical devices, 11/11 checklist reported).
+- V3 public: recruitment (Mandelbrot) and image-filter jobs paid and independently verified.
+- V3 local with live ENS/Tachi/Gemini: matmul, Monte Carlo π, Leave job (real button), consent change updates only `swarmos.workloads`, identity persists across recruit → QR, pipelining.
 
 ## Tests
-- `npm test`: 185 pass (5 + 19 + 6 + 155). Security suites: adversarial 121/0/6, payments 12, recruit 26.
+- `npm test` 301 pass; typecheck clean; security adversarial 121/0/6, payments 12/0, recruit 26/0.
 
-## Human (remaining submission items)
+## Human (remaining)
+- Physical-device V3 run on the public URL (instructions in the final report / DEMO_SCRIPT.md).
 - Demo video (docs/DEMO_SCRIPT.md).
-- Submission form: docs/PARTNERS.md text, docs/SUBMISSION.md checklist.
-- Next: V3 on branch v3 (DECISIONS #14).
+- Submission form (docs/PARTNERS.md, docs/SUBMISSION.md).

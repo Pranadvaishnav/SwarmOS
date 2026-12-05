@@ -206,11 +206,11 @@ These are the numbers recorded in the evidence. They are local, on one machine, 
 
 Full, dated records are in [docs/EVIDENCE.md](docs/EVIDENCE.md). The public deployment's exact build is reported by `GET /api/version` on the live URL.
 
-**Scale, stated plainly.** V3 evidence was recorded on a local server with live ENS (Sepolia), Tachi Signet and Gemini, using headless browsers on one machine (up to three for pipelining). The public deployment runs a V2 revision until V3 is deployed. A physical multi-device run has not been recorded for V3.
+**Scale, stated plainly.** V3 was verified on the public deployment (`8690e83`) with recruitment and an image-filter job, and on a local server with live ENS (Sepolia), Tachi Signet and Gemini for every workload. All automated runs use headless browsers on one machine (up to three for pipelining); the owner separately reported a passing physical-device run on V2.
 
 | Area | Status | Evidence |
 |---|---|---|
-| <!-- PUBLIC V3 RUN: architect fills after deploy --> | | |
+| **V3 on the public deployment (`8690e83`)** | **Live-verified.** `/api/version` = 8690e83; ENS issuing, Tachi enabled, Gemini planning. Recruitment (no QR): 2 fresh browsers opted in, Gemini invited both, both accepted; 64/64 Mandelbrot tiles identical to the reference, wall 5.6 s; payouts [b5284db9…](https://signet.tachibtcscan.com/tx/0xb5284db9fa739a07c3961eb9af8acefde7ad5e3e15e0a93ce5be3905a056fea6), [e6308d3e…](https://signet.tachibtcscan.com/tx/0xe6308d3e5591e07fbd6f88b8c6e309e7b59583bc48d32f86dfd59e32bae665cd), refund to the escrow funder [5af7be26…](https://signet.tachibtcscan.com/tx/0x5af7be2655a51a31c0a7674013671be3e491353462d58f680a29cfde9534a259). Image filter: owner upload with consent, Gemini chose blur, only devices whose ENS records list `image-filter-v1` invited; 20/20 identical; payouts [d7dced45…](https://signet.tachibtcscan.com/tx/0xd7dced458bd71b316d3559dcd093500a04a35fd4347bab0d86717ebfb3ee92b0), [19954b4d…](https://signet.tachibtcscan.com/tx/0x19954b4d04d6f035f7788cf76bf693a5e26e5fd6c0baf46786fbce4bb953580b), refund [df501025…](https://signet.tachibtcscan.com/tx/0xdf50102554b0084d06cd75b351a66e2b4b0d6f124e79090d2dcb33cf73ae5203). All receipts status 1, names resolve to the paid addresses (architect-verified) | EVIDENCE.md, "V3 public deployment" |
 | **V3 image-filter-v1, full flow (local)** | **Verified locally, live ENS, Tachi and Gemini.** Owner uploaded a 320×240 image with consent. Gemini chose blur (r=2). Two devices whose ENS records advertise `image-filter-v1` were recruited. 20/20 tiles, output byte-identical to the reference. Paid 0.00015360 tSWARM in total, refund 4.9998464 tSWARM as a separate transfer (escrow 5) | EVIDENCE.md, "V3 integration" |
 | **V3 matmul-v1 (local)** | **Verified locally, live and paid.** 96×96 · 96×96, 4 of 4 units, result identical to the reference. Two payouts with receipt status 1 | EVIDENCE.md, "V3 integration" |
 | **V3 montecarlo-pi-v1 (local)** | **Verified locally, live and paid.** 3,000,000 samples in 6 batches, π ≈ 3.14233 ± 0.00095, hit count identical to the reference. Two payouts with receipt status 1 | EVIDENCE.md, "V3 integration" |
@@ -299,7 +299,7 @@ The full list is in [SECURITY.md](SECURITY.md). The most important points:
 - Self-reported device compute times are shown as self-reported. They do not set the price or the payout. Self-reported benchmark numbers influence which devices are selected and the planned share (REPORT.md R-3).
 - **Leave job** is implemented (`worker:leave`), with unit tests. No live run of it is recorded in EVIDENCE.md.
 - Uploads live only in server memory, so a restart drops them. Running jobs are also lost on restart.
-- Evidence for V3 is local (one machine, headless browsers). The public deployment runs V2 until V3 is deployed. No physical V3 run is recorded.
+- V3 is deployed publicly (`8690e83`); public V3 evidence covers recruitment (Mandelbrot) and image filtering. Matrix multiply and Monte Carlo are verified on a local server with live ENS/Tachi/Gemini. All automated evidence uses headless browsers on one machine; no physical V3 run is recorded yet.
 - Locally, distributed runs are not clearly faster than one browser. The public wall time is network- and host-bound: 27 to 83 seconds for 64 tiles, against seconds locally.
 - The device's test wallet key is stored in browser `localStorage`. Test assets only.
 - The ENS scoped permission is resolver-wide per key, not per subname.

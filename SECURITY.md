@@ -211,7 +211,7 @@ Source: `tests/security/REPORT.md`, section "Recruitment". Evidence: `apps/serve
 20. **The coordinator remains centralized.** It schedules and verifies all units, holds the payout key and the ENS issuer key, keeps uploads in its memory, and issues the ENS subnames.
 21. **Uploads are lost on restart.** They exist only in server memory, with a 30-minute TTL.
 22. **Leave job has no live run.** `worker:leave` is unit-tested. No live run of it is recorded in EVIDENCE.md.
-23. **Public V3 is not deployed.** All V3 evidence is from a local server with live ENS, Tachi and Gemini. The public deployment runs a V2 revision until V3 is deployed.
+23. **Scope of V3 evidence.** Public V3 (`8690e83`) is verified for recruitment and image filtering; matrix multiply and Monte Carlo are verified on a local server with live ENS, Tachi and Gemini. All automated runs use headless browsers on one machine.
 
 ## Reporting
 

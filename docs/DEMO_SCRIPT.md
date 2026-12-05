@@ -8,7 +8,7 @@ Framing line for the whole video: SwarmOS is not a native AirDrop integration. I
 
 ## Pre-recording checklist
 
-- [ ] **Revision.** Open `https://swarmos-production.up.railway.app/api/version` and note the commit. **V3 is not deployed publicly yet** (EVIDENCE.md, "V3 integration"). The public site runs a V2 revision. Either wait for the architect's V3 deploy and confirm the commit, or record on a local V3 server and say on screen that it is a local run.
+- [ ] **Revision.** Open `https://swarmos-production.up.railway.app/api/version` and confirm the commit is `8690e83` (V3) or a later commit listed in EVIDENCE.md. If it differs, say on screen which revision runs.
 - [ ] **Infra.** `/api/infra` shows ENS and settlement enabled, planner `llm` with `gemini-3.1-flash-lite`, and escrow capacity above the job budget. If any is disabled with a reason, do not record the payout section.
 - [ ] **Keys.** `.env` stays off screen. No key values in any window. Funder and coordinator hold enough test sats for a job (a job costs about 185 + 110 x N sats; EVIDENCE: coordinator 198,352 sats at last check).
 - [ ] **Devices.** Say on screen which devices are real. A phone, or a second browser profile if no phone is available. The V3 workload runs were on headless browsers. A physical V3 multi-device run is **not** recorded in EVIDENCE.md.

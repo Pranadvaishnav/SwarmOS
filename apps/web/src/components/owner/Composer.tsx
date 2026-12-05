@@ -11,7 +11,7 @@ const EXAMPLES = [
 
 export function Composer({ active, ready, planSummary, extra }: { active: boolean; ready: boolean; planSummary?: string; extra?: { uploadId?: string; shareDataConsent?: boolean } }) {
   const [prompt, setPrompt] = useState(EXAMPLES[0]);
-  const [budget, setBudget] = useState(10);
+  const [budget, setBudget] = useState(5); // = the public demo cap (DEMO_MAX_BUDGET); a higher default is rejected by the server on the public site
   const [err, setErr] = useState('');
   const submit = () => {
     setErr('');
