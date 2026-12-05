@@ -87,3 +87,6 @@ Public revision `30e448f9493bed5857489c97bba14b0914a3084e` (/api/version). Two c
 - Architect verification (verify.ts): all four receipts status 1; balances 0x9302598C8d057e147b64A77666aD510538Ad3531 = 0.020971 and 0xBA146DF9C61e47B40B1696999d54e4bFcd342472 = 0.020971 tSWARM = exactly 2 × 0.01048576 (one payout per run each).
 - Found and fixed during this: fresh subnames occasionally resolved without records immediately after issuance (read-after-write on the RPC) → server now retries resolution briefly for fresh names (commit 30e448f).
 - Security fixes P1–P10 (tests/security/REPORT.md) are in this deployed revision.
+
+## Physical-device test — HUMAN-REPORTED 2026-12-05
+The project owner reported that physical-device testing on the public deployment passed: QR onboarding, ENS identity verification, distributed computation and confirmed Tachi payments. Device models and tx hashes for that run were not provided to the agent, so this entry is the owner's report, not independently verified here.
