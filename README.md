@@ -77,6 +77,12 @@ npx tsx scripts/resolve.ts <name>.swarmos.eth      # prints live records and eli
 - Device subname issuance (public run): https://sepolia.etherscan.io/tx/0x0744256e01b2791be959bb8a9ce9a7819ef05e1b894b45d0c1219d2eefd313da and https://sepolia.etherscan.io/tx/0x62db4b380b60be1e690780de32720309561574e1123ae5e13fa48ffd45e40733
 - Device subname issuance (proof run): https://sepolia.etherscan.io/tx/0xe12316a818f12abb7dee49e9ba5c67e9758d77fe29bf560c4c96d2ba6883ada3
 
+**Live names you can resolve yourself** (Sepolia, `npx tsx packages/ens/scripts/resolve.ts <name>`):
+- `orchestrator.swarmos.eth`: the agent. `agent-endpoint[web]` = https://swarmos-production.up.railway.app (set in https://sepolia.etherscan.io/tx/0x74c9a56aec9efc530173b1d16df795e80e7cc57b4eecb05adfc25cf6b22d4f5a)
+- `browser-ff83-a374.swarmos.eth` → payout `0x9302598C8d057e147b64A77666aD510538Ad3531` (returning worker; re-claimed with a key proof, paid in two public runs)
+- `browser-gndf-9afb.swarmos.eth` → payout `0xBA146DF9C61e47B40B1696999d54e4bFcd342472` (issued after a key proof, then re-claimed)
+- `browser-rri4-bcec.swarmos.eth` → `0xe1AF61eaA5dbe2dB8D83F7B0d1bF049de8ec3600`, `browser-vtu9-7528.swarmos.eth` → `0x8dB5a7A64C9F973ba23d0cfBAe45C302103458CD` (milestone D run)
+
 **ENS limitations.** The coordinator is the centralized issuer, and it pays issuance gas. A key proof shows control of a key, not who operates the device. The scoped grant is resolver-wide per key. The `setAddress` rejection is an `eth_call` simulation, not a broadcast. Fresh names can briefly read without records, so the server retries resolution. A late-joining device's snapshot can be a stale read (REPORT.md P11, accepted trade-off).
 
 ## Tachi integration
