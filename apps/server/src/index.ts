@@ -17,6 +17,7 @@ import { IdentityService } from './identity';
 import { SettlementService } from './settlement';
 import { Journal } from './journal';
 import { TokenBucket } from './ratelimit';
+import { mountUploadRoute } from './uploads';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../../..');
@@ -69,6 +70,8 @@ rooms.infra = () => ({
 });
 console.log('[infra]', JSON.stringify(rooms.infra()));
 const orch = new Orchestrator(io, rooms, planner, identity, settlement);
+// Owner uploads (images / matrices): HTTP, owner-token auth, in-memory only (see uploads.ts). Mounted before the SPA fallback.
+mountUploadRoute(app, rooms, orch.uploads);
 // Room GC: evict rooms idle (no sockets, nothing in flight) for ROOM_IDLE_MS (default 15 min); never during a job or settlement.
 setInterval(() => {
   const gone = rooms.sweep((id) => io.sockets.adapter.rooms.get(id)?.size ?? 0, (r) => orch.isBusy(r), Number(process.env.ROOM_IDLE_MS ?? 15 * 60_000));
@@ -160,10 +163,11 @@ io.on('connection', (socket) => {
     const p = WorkerRegisterSchema.safeParse(payload);
     if (!p.success) return a({ ok: false, error: 'invalid payload' });
     x.w.pub.label = p.data.label; x.w.pub.capabilities = p.data.capabilities;
+    if (p.data.workloads) x.w.pub.consent = [...new Set(p.data.workloads)]; // device consent, applied before scheduling sees it
     orch.log(x.room, 'discover', `discovered worker ${p.data.label}: ${p.data.capabilities.cores} cores, ${p.data.capabilities.benchItersPerMs.toFixed(0)} iters/ms, max ${p.data.capabilities.maxConcurrent} concurrent`);
     orch.syncWorker(x.room, x.w);
     a({ ok: true });
-    void orch.registerIdentity(x.room, x.w, { ensName: p.data.ensName, payoutAddress: p.data.payoutAddress, proof: p.data.proof });
+    void orch.registerIdentity(x.room, x.w, { ensName: p.data.ensName, payoutAddress: p.data.payoutAddress, proof: p.data.proof, workloads: p.data.workloads });
   });
 
   socket.on(EV.workerAvailability, (payload: unknown, ack?: Ack) => {
@@ -217,7 +221,7 @@ io.on('connection', (socket) => {
     const r = ownerRoom(); if (!r) return a({ ok: false, error: 'owner only' });
     const p = JobCreateSchema.safeParse(payload);
     if (!p.success) return a({ ok: false, error: 'invalid payload' });
-    a(await orch.createJob(r, p.data.prompt, p.data.budget, p.data.recruit));
+    a(await orch.createJob(r, p.data.prompt, p.data.budget, p.data.recruit, { uploadId: p.data.uploadId, shareDataConsent: p.data.shareDataConsent }));
   });
 
   socket.on(EV.jobCancel, (_p: unknown, ack?: Ack) => {

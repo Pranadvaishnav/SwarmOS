@@ -77,7 +77,7 @@ async function mkOwner() {
     if (!o.spec) return false;
     const { width: W, height: H } = o.spec; const a = new Uint16Array(W * H);
     for (const t of o.accepted) {
-      const b = t.iterations; const c = new Uint16Array(b instanceof ArrayBuffer ? b : b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+      const b = t.result; const c = new Uint16Array(b instanceof ArrayBuffer ? b : b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
       for (let j = 0; j < t.rect.h; j++) a.set(c.subarray(j * t.rect.w, (j + 1) * t.rect.w), (t.rect.y + j) * W + t.rect.x);
     }
     const exp = renderTile(o.spec, { x: 0, y: 0, w: W, h: H });

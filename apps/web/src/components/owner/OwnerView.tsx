@@ -12,12 +12,14 @@ import { InfraChips } from './InfraChips';
 import { RecruitPanel } from './RecruitPanel';
 import { PlanPanel } from './PlanPanel';
 import { StatusStrip } from './StatusStrip';
+import { WorkloadInputs } from './WorkloadInputs';
+import { OutputView } from './OutputView';
 
 export function OwnerView({ roomId }: { roomId: string }) {
   const sink = useRef<CanvasSink | null>(null);
   const r = useOwnerRoom(roomId, sink);
   const active = r.job?.state === 'planning' || r.job?.state === 'recruiting' || r.job?.state === 'running';
-  const spec = r.plan?.spec ?? null;
+  const spec = r.plan?.spec.workload === 'mandelbrot-v1' ? r.plan.spec : null;
   const live = r.conn === 'connected';
 
   return (
@@ -42,10 +44,12 @@ export function OwnerView({ roomId }: { roomId: string }) {
           <section className="panel flat" aria-labelledby="h-out">
             <h2 id="h-out">Output {spec && <small className="mono">{spec.width}×{spec.height} · {spec.palette} · {spec.maxIter} iter · {spec.tileSize}px tiles</small>}</h2>
             <CanvasStage ref={sink} spec={spec} done={r.job?.state === 'completed'} />
+            <OutputView output={r.output} />
           </section>
         </div>
         <aside className="col-side">
-          <Composer active={active} ready={live} planSummary={r.plan ? `${r.plan.summary} (${r.plan.planner} planner)` : undefined} />
+          <Composer active={active} ready={live} extra={r.jobExtra} planSummary={r.plan ? `${r.plan.summary} (${r.plan.planner} planner)` : undefined} />
+          <WorkloadInputs api={r} disabled={active} />
           {r.payments.length > 0 && <PaymentsPanel payments={r.payments} infra={r.infra} />}
           <details className="more join-more"><summary>Invite a device directly</summary><JoinPanel roomId={roomId} workerCount={r.workers.length} /></details>
           {r.payments.length === 0 && <PaymentsPanel payments={r.payments} infra={r.infra} />}

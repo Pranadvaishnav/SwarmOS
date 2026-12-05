@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MutableRefObject } from 'react';
 import { EV } from '@swarmos/shared';
-import type { AgentLogLine, InfraStatus, JobPlan, JobPublic, MandelbrotSpec, PaymentEvent, ProviderPublic, RecruitmentSummary, RoomState, TileResult, WorkerPublic } from '@swarmos/shared';
+import type { AgentLogLine, InfraStatus, JobPlan, JobPublic, MandelbrotSpec, PaymentEvent, ProviderPublic, RecruitmentSummary, RoomState, TileResult, UploadInfo, WorkerPublic } from '@swarmos/shared';
 import { getSocket, store } from '../socket';
+import { OutputAccumulator, decodeImageToRgba, type OutputState } from '../worker/output';
+import { packMatrixPair } from '../worker/matrixCsv';
 
 /** Imperative handle the canvas exposes so tile pixels never go through React state. */
 export interface CanvasSink { plan(spec: MandelbrotSpec): void; tile(t: TileResult): void }
@@ -39,7 +41,39 @@ export function upsertPayment(ps: PaymentEvent[], p: PaymentEvent): PaymentEvent
   const n = ps.slice(); n[i] = p; return n;
 }
 
+/** Fields the owner adds to job:create when an upload is attached. */
+export interface JobExtra { uploadId?: string; shareDataConsent?: boolean }
+
+async function postUpload(roomId: string, kind: 'image-rgba' | 'matrix-pair', body: Uint8Array, dims: Record<string, number>): Promise<UploadInfo> {
+  const res = await fetch('/api/upload', {
+    method: 'POST',
+    headers: { 'content-type': 'application/octet-stream', 'x-room-id': roomId, 'x-owner-token': store.get('swarm:owner:' + roomId) ?? '', 'x-upload-kind': kind, ...Object.fromEntries(Object.entries(dims).map(([k, v]) => ['x-' + k, String(v)])) },
+    body: body as unknown as BodyInit,
+  });
+  const j = (await res.json().catch(() => null)) as { ok: boolean; upload?: UploadInfo; error?: string } | null;
+  if (!res.ok || !j?.ok || !j.upload) throw new Error(j?.error ?? `upload failed (${res.status})`);
+  return j.upload;
+}
+
+/**
+ * Owner room data layer. V3 additions:
+ *  - uploadImage(file) / uploadMatrices(csvA, csvB): decode/parse in the browser, POST raw bytes (owner token), set `upload`.
+ *  - createJob(prompt, budget, extra?) -> Promise<{ok, error?}> (extra defaults to the current upload + shareConsent).
+ *  - shareConsent / setShareConsent: the owner's explicit "send my data to other devices" consent (required with an upload).
+ *  - jobExtra: { uploadId, shareDataConsent } to spread into a job:create payload (empty without an upload).
+ *  - output: OutputState | null — assembled result for image-filter / matmul / montecarlo-pi (Mandelbrot keeps CanvasSink).
+ */
 export function useOwnerRoom(roomId: string, sink: MutableRefObject<CanvasSink | null>) {
+  const [upload, setUpload] = useState<UploadInfo | null>(null);
+  const [uploadBusy, setUploadBusy] = useState(false);
+  const [shareConsent, setShareConsent] = useState(false);
+  const [output, setOutput] = useState<OutputState | null>(null);
+  const acc = useRef<OutputAccumulator | null>(null);
+  const flush = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const publishOutput = useCallback((now = false) => {
+    const go = () => { flush.current = null; if (acc.current) setOutput(acc.current.snapshot()); };
+    if (now) { if (flush.current) clearTimeout(flush.current); go(); } else if (!flush.current) flush.current = setTimeout(go, 150);
+  }, []);
   const [conn, setConn] = useState<Conn>('connecting');
   const [error, setError] = useState('');
   const [orchestrator, setOrchestrator] = useState('swarmos-orchestrator');
@@ -58,6 +92,7 @@ export function useOwnerRoom(roomId: string, sink: MutableRefObject<CanvasSink |
   const [planKey, setPlanKey] = useState(0);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const planRef = useRef<JobPlan | null>(null);
+  const totalRef = useRef(0);
   const logRef = useRef<AgentLogLine[]>([]);
   const toastId = useRef(0);
   const workersRef = useRef<WorkerPublic[]>([]);
@@ -77,6 +112,7 @@ export function useOwnerRoom(roomId: string, sink: MutableRefObject<CanvasSink |
     const s = getSocket();
     const setW = (ws: WorkerPublic[]) => { workersRef.current = ws; setWorkers(ws); };
     const apply = (st: RoomState) => {
+      totalRef.current = st.job?.totalTiles ?? 0;
       setW(st.workers); setJob(st.job); setLog(st.log); setOrchestrator(st.orchestrator); setInfra(st.infra ?? null);
       setPayments(st.payments ?? []);
       logRef.current = st.log;
@@ -90,10 +126,14 @@ export function useOwnerRoom(roomId: string, sink: MutableRefObject<CanvasSink |
         else { setConn('error'); setError(r.error ?? 'could not join'); }
       });
     };
-    const onPlanned = (p: JobPlan) => { setPlan(p); planRef.current = p; setReplan(null); setPlanKey((k) => k + 1); sink.current?.plan(p.spec); };
+    const onPlanned = (p: JobPlan) => {
+      setPlan(p); planRef.current = p; setReplan(null); setPlanKey((k) => k + 1);
+      if (p.spec.workload === 'mandelbrot-v1') { acc.current = null; setOutput(null); sink.current?.plan(p.spec); }
+      else { acc.current = new OutputAccumulator(p.spec, 0); setOutput(null); }
+    };
     // job:updated carries the whole job every time; only an allocation change is a replan.
     const onJobUpdated = (j: JobPublic) => {
-      setJob(j);
+      setJob(j); totalRef.current = j.totalTiles;
       if (j.recruitment) setRecruitment(j.recruitment);
       const prev = planRef.current, next = j.plan;
       if (!next) return;
@@ -106,7 +146,13 @@ export function useOwnerRoom(roomId: string, sink: MutableRefObject<CanvasSink |
       setReplan({ ...d, id: Date.now(), at: Date.now(), reason });
       addToast('replan', d.kind === 'recruited' ? `Recruited ${d.gained.map((g) => g.name).join(', ')}` : 'Agent replanned: recruitment updated');
     };
-    const onTile = (t: TileResult) => { sink.current?.tile(t); addPulse(t.workerId, 'in'); };
+    const onTile = (t: TileResult) => {
+      addPulse(t.workerId, 'in');
+      const spec = planRef.current?.spec;
+      if (!spec || spec.workload === 'mandelbrot-v1') return sink.current?.tile(t);
+      if (!acc.current || acc.current.total === 0) acc.current = new OutputAccumulator(spec, totalRef.current || 1);
+      acc.current.add(t); publishOutput(acc.current.snapshot().complete);
+    };
     const onJoined = (w: WorkerPublic) => { if (!workersRef.current.some((x) => x.workerId === w.workerId)) addToast('join', `${w.label} joined the swarm`); onWorker(w); };
     const onWorker = (w: WorkerPublic) => {
       const prev = workersRef.current.find((x) => x.workerId === w.workerId);
@@ -142,5 +188,27 @@ export function useOwnerRoom(roomId: string, sink: MutableRefObject<CanvasSink |
     };
   }, [roomId, sink, addPulse, addToast]);
 
-  return { infra, conn, error, orchestrator, workers, job, plan, log, payments, pulses, dropPulse, ping, arrivals, recruitment, directory, replan, planKey, toasts };
+  const uploadImage = useCallback(async (file: Blob) => {
+    setUploadBusy(true);
+    try {
+      const img = await decodeImageToRgba(file);
+      const info = await postUpload(roomId, 'image-rgba', new Uint8Array(img.rgba.buffer), { width: img.width, height: img.height });
+      setUpload(info); return info;
+    } finally { setUploadBusy(false); }
+  }, [roomId]);
+  const uploadMatrices = useCallback(async (csvA: string, csvB: string) => {
+    setUploadBusy(true);
+    try {
+      const p = packMatrixPair(csvA, csvB);
+      const info = await postUpload(roomId, 'matrix-pair', p.body, { m: p.m, k: p.k, n: p.n });
+      setUpload(info); return info;
+    } finally { setUploadBusy(false); }
+  }, [roomId]);
+  const clearUpload = useCallback(() => { setUpload(null); setShareConsent(false); }, []);
+  const jobExtra: JobExtra = upload ? { uploadId: upload.uploadId, shareDataConsent: shareConsent } : {};
+  const createJob = useCallback((prompt: string, budget: number, extra: JobExtra = jobExtra) => new Promise<{ ok: boolean; error?: string }>((resolve) => {
+    getSocket().emit(EV.jobCreate, { prompt, budget, recruit: true, ...extra }, (r: { ok: boolean; error?: string }) => resolve(r ?? { ok: false, error: 'no response' }));
+  }), [jobExtra.uploadId, jobExtra.shareDataConsent]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return { upload, uploadBusy, uploadImage, uploadMatrices, clearUpload, shareConsent, setShareConsent, jobExtra, createJob, output, infra, conn, error, orchestrator, workers, job, plan, log, payments, pulses, dropPulse, ping, arrivals, recruitment, directory, replan, planKey, toasts };
 }

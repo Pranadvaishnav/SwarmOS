@@ -306,6 +306,7 @@ export class Orchestrator {
     if (!p) return { ok: false, error: 'say provider:hello first' };
     if (data.available && data.capabilities.benchItersPerMs <= 0) return { ok: false, error: 'run the benchmark before offering compute' };
     p.rec.pub.label = data.label; p.rec.pub.capabilities = data.capabilities; this.registry.touch(socketId);
+    if (data.workloads) p.rec.pub.consent = [...new Set(data.workloads)];
     if (!data.available) {
       p.available = false; p.rec.pub.sharing = false;
       this.recruiter.providerGone(p, 'device turned availability off'); // pending invitation is declined immediately
@@ -315,7 +316,7 @@ export class Orchestrator {
     }
     this.registry.onChange?.();
     if (data.available && p.rec.pub.identityStatus !== 'issuing' && p.rec.pub.identityStatus !== 'resolving') {
-      void this.registerIdentityIn(this.provCtx(p), providerProofScope(p.providerId), p.rec, { ensName: data.ensName, payoutAddress: data.payoutAddress, proof: data.proof })
+      void this.registerIdentityIn(this.provCtx(p), providerProofScope(p.providerId), p.rec, { ensName: data.ensName, payoutAddress: data.payoutAddress, proof: data.proof, workloads: data.workloads })
         .then(() => this.providerPush(p));
     }
     return { ok: true, provider: this.registry.public(p) };
