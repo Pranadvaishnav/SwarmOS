@@ -23,7 +23,8 @@ const EXT = process.argv.find((a) => a.startsWith('--url='))?.slice(6).replace(/
 const URL_ = EXT ?? `http://localhost:${PORT}`;
 const arg = (k, d) => Number(process.argv.find((a) => a.startsWith(`--${k}=`))?.split('=')[1] ?? d);
 const NB = BROWSER ? arg('browsers', 1) : 0;
-const DROP = process.argv.includes('--drop-one');
+const LEAVE = process.argv.includes('--leave-one'); // like --drop-one, but the victim clicks the real "Leave job" button (worker:leave) instead of being killed
+const DROP = process.argv.includes('--drop-one') || LEAVE;
 const RECRUIT = process.argv.includes('--recruit');
 const TELEMETRY = process.argv.includes('--telemetry'); // print the server's measured phase timings + per-device contributions
 const LAT = arg('latency', 0); // --latency=N: one-way delay (ms) on every TCP chunk between all clients and the server (a TCP delay proxy; approximates RTT = 2N, NOT bandwidth). Simulated network, say so when reporting.
@@ -152,12 +153,12 @@ async function launchBrowserWorker(roomId, idx = 0, provide = false) {
     await waitFor(`[...document.querySelectorAll('button')].some(b=>b.textContent.includes('Make me available')&&!b.disabled)`, 'button "Make me available"');
     await clickText('Make me available');
     await waitFor(`document.body.innerText.includes('Available for agent requests')`, 'available for agent requests (benchmark + opt-in)', 60000);
-    return { evalJs, clickText, kill: () => { killTree(); try { child.kill('SIGKILL'); } catch {} } };
+    return { evalJs, clickText, close: () => Promise.race([send('Browser.close'), sleep(3000)]).catch(() => {}), kill: () => { killTree(); try { child.kill('SIGKILL'); } catch {} } };
   }
   await waitFor(`[...document.querySelectorAll('button')].some(b=>b.textContent.includes('Start sharing')&&!b.disabled)`, 'start sharing button');
   await evalJs(`[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Start sharing')).click()`);
   await waitFor(`[...document.querySelectorAll('button')].some(b=>b.textContent.includes('Stop sharing'))`, 'sharing started (benchmark + opt-in)');
-  return { evalJs, clickText, kill: () => { killTree(); try { child.kill('SIGKILL'); } catch {} } };
+  return { evalJs, clickText, close: () => Promise.race([send('Browser.close'), sleep(3000)]).catch(() => {}), kill: () => { killTree(); try { child.kill('SIGKILL'); } catch {} } };
 }
 
 async function main() {
@@ -180,8 +181,8 @@ async function main() {
     acceptedRects.push({ workerId: t.workerId, rect: t.rect ?? t.unit });
     if (DROP && !killed && browsers.length && t.workerId === browsers[0].workerId) {
       killed = true; killedAt = accepted; victim = t.workerId;
-      console.log(`DROP-ONE: killing browser of ${victim} after its first accepted tile (${accepted} accepted so far)`);
-      browsers[0].kill();
+      if (LEAVE) { console.log(`LEAVE-ONE: ${victim} clicks "Leave job" after its first accepted tile (${accepted} accepted so far)`); browsers[0].clickText('Leave job').then((ok) => { if (!ok) fail('leave-one: no "Leave job" button on the worker page'); }); }
+      else { console.log(`DROP-ONE: killing browser of ${victim} after its first accepted tile (${accepted} accepted so far)`); browsers[0].kill(); }
     }
   });
   owner.on('task:reassigned', (e) => reassigned.push(e));
@@ -333,6 +334,9 @@ async function main() {
   }
   if (BROWSER && workerIds.size < NB) fail(`only ${workerIds.size}/${NB} browser contexts contributed accepted tiles`);
   console.log('PASS');
+  // Persistent profiles: close browsers gracefully so localStorage (wallet key, issued ENS name) is flushed to disk; a hard
+  // kill can drop a write made seconds earlier, which would look like a lost identity on the next run.
+  if (PROFILE_ROOT) { await Promise.all(browsers.map((b) => b.close?.())); await sleep(1500); }
   cleanup(); process.exit(0);
 }
 main().catch((e) => fail(e.stack));
