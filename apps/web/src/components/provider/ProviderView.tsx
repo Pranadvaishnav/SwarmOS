@@ -95,7 +95,7 @@ export function ProviderView() {
                 <span className={'mono me-ens' + (id.kind === 'pending' ? ' pending' : '')} title={me?.ensName ?? undefined}>{me?.ensName ?? (id.kind === 'pending' ? (me?.identityStatus === 'issuing' ? 'minting on ENS…' : 'resolving…') : 'no identity yet')}</span>
                 <span className={'badge b-' + id.kind}><i aria-hidden />{id.label}</span>
                 {me && id.kind === 'ineligible' && <span className="note warn">Not eligible for agent work. The ENS check or key proof failed.</span>}
-                {me?.payoutAddress && <span className="note mono" title={me.payoutAddress}>pays to {shortHex(me.payoutAddress, 8, 6)}</span>}
+                {me?.payoutAddress && <span className="note mono" title={me.payoutAddress}>pays to {shortHex(me.payoutAddress, 6, 4)}</span>}
               </div>
               <div className="me-earn">
                 <span className="eyebrow">earned</span>

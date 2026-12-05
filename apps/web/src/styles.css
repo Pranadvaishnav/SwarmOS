@@ -410,3 +410,5 @@ input.num { width: 84px; text-align: right; }
 .inv-state { color: var(--dim); }
 .me-ens { white-space: normal; overflow-wrap: anywhere; }
 .provider .me .note { word-break: normal; overflow-wrap: anywhere; }
+.wnode-ens { white-space: normal; overflow-wrap: anywhere; line-height: 1.2; }
+.provider .me .note.mono { white-space: nowrap; }
