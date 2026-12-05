@@ -29,7 +29,9 @@ export function diffPlans(a: JobPlan, b: JobPlan): Omit<ReplanDiff, 'id' | 'at' 
   for (const [id, x] of am) if (!bm.has(id)) lost.push({ name: x.ensName, weight: x.weight });
   if (!gained.length && !lost.length && !changed.length) return null;
   // Only newly added workers (or a first allocation) is a recruitment, not a reallocation among existing workers.
-  const kind: ReplanDiff['kind'] = am.size === 0 || (!lost.length && !changed.length) ? 'recruited' : 'replanned';
+  // Devices added with none dropped is a recruitment, even though existing shares are re-normalised; only a reallocation
+  // among existing workers or a dropped worker is a replan.
+  const kind: ReplanDiff['kind'] = am.size === 0 || (gained.length > 0 && !lost.length) || (!lost.length && !changed.length) ? 'recruited' : 'replanned';
   return { kind, planner: b.planner, model: b.model, strategy: b.strategy, summary: b.summary, gained, lost, changed };
 }
 

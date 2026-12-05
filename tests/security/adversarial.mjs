@@ -183,7 +183,7 @@ async function t2() {
   for (const p of [null, 'x', { sharing: 'yes' }, [], { sharing: 1 }]) { const r = await ackP(w.s, 'worker:availability', p); check(G, `worker:availability rejected: ${JSON.stringify(p)}`, r.ok === false, JSON.stringify(r)); }
   // extra fields: zod strips unknown keys (not rejected) - verify they have no effect
   const o3 = await mkOwner();
-  const r = await ackP(o3.s, 'job:create', { ...JOB, budget: 1, maxBudget: 1e9, workload: 'evil-v1', code: 'process.exit(1)', constructor: { prototype: { x: 1 } } });
+  const r = await ackP(o3.s, 'job:create', { ...JOB, budget: 1, recruit: false /* no providers here: skip the bounded recruit wait; this checks key stripping */, maxBudget: 1e9, workload: 'evil-v1', code: 'process.exit(1)', constructor: { prototype: { x: 1 } } });
   const specWorkload = (await until(() => o3.spec, 2000)) ? o3.spec.workload : null;
   info(G, 'job:create with extra fields (workload/code/maxBudget/constructor)', `ack=${JSON.stringify(r)} (unknown keys are stripped by zod, not rejected); plan workload=${specWorkload}`);
   check(G, 'extra fields have no effect (workload stays mandelbrot-v1)', specWorkload === 'mandelbrot-v1', `workload=${specWorkload}`);
