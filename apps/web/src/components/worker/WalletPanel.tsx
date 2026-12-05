@@ -3,6 +3,8 @@ import { exportWalletKey, loadOrCreateWallet, parseKeyHex, replaceWalletKey } fr
 import { estimateSend, explorerTx, fetchWallet, isAddress, parseAmount, sendToken, waitConfirmed } from '../../lib/tachiSend';
 import type { Estimate, WalletInfo } from '../../lib/tachiSend';
 import { fmtToken, shortHex } from '../../lib/format';
+import { l1Utxos, signetTaprootAddress } from '../../lib/signetAddress';
+import type { L1Utxo } from '../../lib/signetAddress';
 
 interface Sent { txHash: string; to: string; amount: string; status: 'pending' | 'confirmed' | 'reverted'; ts: number }
 const sentKey = (a: string) => 'swarmos.sent.v1.' + a;
@@ -18,6 +20,13 @@ export function WalletPanel({ ensName }: { ensName?: string | null }) {
   const [copied, setCopied] = useState(false);
   const refresh = useCallback(() => { setErr(''); fetchWallet(w.pubKey).then(setInfo, (e) => setErr(String(e.message ?? e))); }, [w.pubKey]);
   useEffect(refresh, [refresh]);
+
+  // fund fees: public L1 funding address + a poll while waiting
+  const fundAddr = signetTaprootAddress(w.pubKey);
+  const [l1, setL1] = useState<L1Utxo[] | null>(null); const [l1err, setL1err] = useState(''); const [watch, setWatch] = useState(false); const [fcopied, setFcopied] = useState(false);
+  const checkL1 = useCallback(() => { l1Utxos(fundAddr).then((u) => { setL1(u); setL1err(''); }, () => setL1err('Could not reach the signet explorer.')); refresh(); }, [fundAddr, refresh]);
+  useEffect(() => { if (!watch) return; checkL1(); const t = setInterval(checkL1, 20_000); return () => clearInterval(t); }, [watch, checkL1]);
+  const l1Total = (l1 ?? []).reduce((a, u) => a + u.value, 0);
 
   // send
   const [to, setTo] = useState(''); const [amt, setAmt] = useState('');
@@ -63,6 +72,26 @@ export function WalletPanel({ ensName }: { ensName?: string | null }) {
         <div><dt>Signet BTC for fees</dt><dd className="mono">{info ? `${info.feeSats} sats` : '…'}</dd></div>
       </dl>
       {err && <p className="note warn" role="alert">Could not read the chain: {err}</p>}
+
+      <h3 className="eyebrow">Fund transaction fees</h3>
+      <p className="note">Sending tSWARM costs a few hundred sats of Signet BTC, paid from this wallet. The coordinator never pays fees for you. Signet BTC is test money with no value.</p>
+      <div className="wallet">
+        <span className="eyebrow">Your Signet funding address (send Signet BTC here)</span>
+        <span className="mono keybox" style={{ wordBreak: 'break-all' }}>{fundAddr}</span>
+        <button type="button" className="linkbtn" onClick={() => { void navigator.clipboard?.writeText(fundAddr); setFcopied(true); setTimeout(() => setFcopied(false), 1500); }}>{fcopied ? 'copied' : 'copy address'}</button>
+      </div>
+      <ol className="note" style={{ paddingLeft: 18, margin: '4px 0' }}>
+        <li>Get Signet BTC from the Tachi Signet faucet and paste the address above. (I could not find an official faucet link in this project's docs or the Tachi SDK, so none is linked here. Ask the Tachi team for it; their faucet is a human, captcha-gated step.)</li>
+        <li>Wait for 1 confirmation on Signet (about an hour has been observed).</li>
+        <li>The funds then have to be moved onto the Tachi ledger ("boarding") with a deposit transaction signed by this wallet key. That step is not available inside this page yet. Today it is done with <span className="mono">packages/tachi/scripts/board.ts</span> from the repository (it signs a TxDeposit with fee 2 sats and waits for the VTXO). Until boarding is done, "Signet BTC for fees" above stays at 0 and sending is blocked.</li>
+        <li>Once it shows sats above, you can send tSWARM below.</li>
+      </ol>
+      <div className="row" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <button type="button" className="btn" onClick={() => { setWatch(true); checkL1(); }}>{watch ? 'Checking every 20 s…' : 'I sent funds: check now and watch'}</button>
+        {watch && <button type="button" className="linkbtn" onClick={() => setWatch(false)}>stop watching</button>}
+      </div>
+      {l1err && <p className="note warn">{l1err}</p>}
+      {l1 && <p className="note">On Signet L1 at this address: {l1.length === 0 ? 'nothing yet' : `${l1Total} sats (${l1.every((u) => u.confirmed) ? 'confirmed' : 'waiting for confirmation'}), not yet usable for fees until boarded`}. Tachi fee balance: {info ? `${info.feeSats} sats` : '…'}.</p>}
 
       <h3 className="eyebrow">Confirmed transactions</h3>
       {info && info.history.length === 0 && sent.length === 0 && <p className="note">No transactions yet.</p>}
