@@ -15,6 +15,7 @@ import { Earnings } from './Earnings';
 import { IdentityCard } from './IdentityCard';
 import { LeaveJobButton } from './LeaveJobButton';
 import { WalletPanel } from './WalletPanel';
+import { earnedTotal, myPayments } from '../../lib/myPayments';
 import { MeStrip } from './MeStrip';
 import { WorkloadConsent } from './WorkloadConsent';
 
@@ -166,6 +167,7 @@ export function WorkerView({ roomId, session, bench: sessionBench, onStop }: { r
     if (benchRef.current != null) register(benchRef.current, c, labelRef.current);
   };
 
+  const mine$ = myPayments(payments, wallet.current.address); // only this device's payouts (recipient == own payout address)
   const active = job?.state === 'running' || job?.state === 'planning' || job?.state === 'recruiting';
   const mine = job?.plan?.allocations.find((a) => a.workerId === myId.current && a.weight > 0);
   /** Only states the server told us about: a plan exists and either includes this device or does not. */
@@ -193,7 +195,7 @@ export function WorkerView({ roomId, session, bench: sessionBench, onStop }: { r
         {err && <div className="banner bad" role="alert">Cannot join this swarm: {status.slice(7)}</div>}
         {status === 'reconnecting' && <div className="banner bad" role="status"><span className="dot" />Connection lost. Reconnecting; sharing is paused until you opt in again.</div>}
 
-        <MeStrip me={me} sharing={sharing} payments={payments} welcomeBack={!!claimed && me?.identity?.ensName === claimed && !!me.identity.eligible} />
+        <MeStrip me={me} sharing={sharing} payments={mine$} welcomeBack={!!claimed && me?.identity?.ensName === claimed && !!me.identity.eligible} />
 
         <WorkloadConsent onChange={() => benchRef.current != null && register(benchRef.current, pool.current.max, labelRef.current || 'browser')} />
         <ArrivalCard jobs={jobs} recent={recent} rendered={done} owner={orchestrator} max={conc} />
@@ -208,7 +210,7 @@ export function WorkerView({ roomId, session, bench: sessionBench, onStop }: { r
           <div className="more-body">
             <WalletPanel ensName={me?.identity?.ensName} />
             <IdentityCard me={me} wallet={wallet.current.address} stored={claimed ?? loadStoredEns(wallet.current.address)} onForget={forget} />
-            <Earnings me={me} rendered={done} rejected={rejected} payments={payments} />
+            <Earnings me={me} rendered={done} rejected={rejected} payments={mine$} />
             {sharing && !session && <ConsentCard ready benching={false} bench={bench} sharing conc={conc} label={label} wake={wake} wakeSupported={wl.supported} wakeHeld={wl.held}
               onStart={start} onConc={changeConc} onLabel={setLabel} onWake={setWake} />}
           </div>
