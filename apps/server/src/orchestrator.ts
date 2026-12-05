@@ -372,6 +372,7 @@ export class Orchestrator {
       const p = this.registry.get(w.providerId);
       const jobId = room.job?.pub.jobId ?? '';
       this.rooms.dropWorker(room, w.pub.workerId);
+      room.sessions.delete(w.sessionToken); // acceptance authorizes this job only: the old session token must not re-enter the room
       this.toAll(room, EV.workerLeft, { workerId: w.pub.workerId });
       w.providerId = undefined;
       if (p && p.socketId === w.socketId) {

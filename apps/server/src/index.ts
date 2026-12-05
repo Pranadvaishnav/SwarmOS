@@ -116,8 +116,9 @@ io.on('connection', (socket) => {
   };
 
   socket.on(EV.roomCreate, (ack?: Ack) => {
-    const r = rooms.create();
     const a = ackOf(ack);
+    if (orch.registry.bySocket(socket.id)) return a({ ok: false, error: 'already a provider' }); // a provider socket must not also own/join a room
+    const r = rooms.create();
     if (!r) return a({ ok: false, error: 'server full' });
     d.roomId = r.id; d.role = 'owner';
     socket.join([r.id, r.id + ':owner', 'owners']);
@@ -132,6 +133,7 @@ io.on('connection', (socket) => {
     if (!p.success) return a({ ok: false, error: 'invalid payload' });
     const r = rooms.get(p.data.roomId);
     if (!r) return a({ ok: false, error: 'room not found' });
+    if (orch.registry.bySocket(socket.id)) return a({ ok: false, error: 'already a provider' }); // else one socket could be a worker in two rooms
     if (d.roomId && !(d.roomId === r.id && d.role === 'owner' && p.data.role === 'owner')) return a({ ok: false, error: 'already joined' });
     if (p.data.role === 'owner') {
       if (!rooms.verifyOwner(r, p.data.ownerToken)) return a({ ok: false, error: 'bad owner token' });

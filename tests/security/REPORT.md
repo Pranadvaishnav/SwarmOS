@@ -54,3 +54,30 @@ Pre-fix check: with the fixes stashed, 14 payments tests and the live canary che
 | P11 | Info | Identity used for the payee snapshot is the register-time resolution (re-verified at createJob only for workers already sharing); a late-joining/reconnected worker's first tile uses a possibly stale ENS read | Open, by-design trade-off (accrual is synchronous) |
 
 Answers: (1) Recipient is always the ENS-resolved address; claimed payoutAddress ignored when a name is given; claimed foreign subname pays the name's owner; re-register / ENS record change / sessionToken reconnect after the first accepted tile do not redirect (snapshot in `job.payees`). (2) Duplicate/stale/oversized completions, huge claimed `computeMs` and mid-job price changes do not change the amount; one payout per (job, worker); total <= min(budget, worst case) incl. clamp. (3) Unresolved/ineligible/none-identity workers get 0 tiles and 0 payees; identity paths never throw into the scheduler. (4) Reverted/timeout/escrow-failed payouts -> `failed` only; `confirmed` only after the payout promise resolves; recovery is idempotent (see P8 limit). (5)/(7) see P2, P3, P7; planner allocations for ineligible/unknown ids are never recruited, spec/budget pinned on replan. (6) No secrets in /api/infra, /api/version, room state, logs, payment events or server stdout after P4 (live canary run).
+
+---
+
+# Recruitment (AirDrop-style providers, DECISIONS #13) — branch feature/recruitment
+
+Evidence: `apps/server/test/recruit-adv.test.ts` (23 vitest tests; mocked ENS + Tachi client, real Orchestrator/Recruiter/Scheduler/SettlementService) and `tests/security/recruit.mjs` (live server, real sockets, 26 checks, port 8797, no keys, ENS/settlement disabled so protocol-level only).
+Regression: `npm test` all suites pass (154 server tests), typecheck clean, `adversarial.mjs` 121 PASS / 0 FAIL / 6 INFO, `payments.mjs` 12 PASS, `recruit.mjs` 26 PASS. No live txs.
+Pre-fix: with the `index.ts` fix stashed, 2 live checks FAIL (R-1); with the `orchestrator.ts` fix removed, the session-token test FAILS (R-2).
+
+| ID | Sev | Finding | Status |
+|---|---|---|---|
+| R-1 | Medium | A socket registered as a provider could also `room:join` (worker) or `room:create` (owner). When later recruited elsewhere, `s.data` was overwritten, leaving it a worker in two rooms: the first room kept assigning tiles to a socket whose completions were silently ignored (stalls until timeout), and an owner could lose control of its own room socket | Fixed: `index.ts` rejects room:create / room:join from a registered provider socket |
+| R-2 | Low | After release the recruit's `sessionToken` stayed in `room.sessions`, so the device could re-enter that room as a plain worker with its old identity even though acceptance authorizes one job only | Fixed: `releaseRecruits` deletes the session (`orchestrator.ts`) |
+| R-3 | Info | Self-reported `benchItersPerMs` (max 1e7) and `maxConcurrent` (max 4) decide candidate ranking (top 12) and planned share; they never touch price or payout. An ENS-eligible provider can claim a huge benchmark to win selection and then stall; tiles time out (30 s) and are reassigned. Bounded by sybil cost (ENS issuance caps) | Open, documented |
+| R-4 | Info | Candidate price/budget check uses the register-time ENS price. It is safe: join re-resolves ENS and `eligible(w, maxPrice)` excludes any recruit whose fresh price exceeds the job max (tested: no tiles, no payee) | By design |
+| R-5 | Info | A recruited device has no explicit "leave job" event; it can only disconnect. A job whose recruits stop sharing stays running until cancelled, keeping providers `busy`. Providers also leave the room before late payment events reach them (earned shows via ENS/explorer, not live) | Open (UX/backend) |
+| R-6 | Info | The providers directory (ENS name, payout address, status, bench) is broadcast to every owner by design; it contains no IP, socket id, nonce, proof or session token (verified live and in unit tests) | By design |
+
+Questions answered (all held under attack unless listed above):
+- Spoofed acceptance: other provider, owner A/B sockets, room worker, unconnected socket, malformed id all get `not your invitation` / schema reject with the invitation still pending and still acceptable by its target.
+- Replay / double accept, accept after expiry, after cancel, after job end: rejected, no extra membership, provider back to idle.
+- Flooding: per-provider cap holds across many rooms; global invite cap holds; create/cancel loops are bounded by the job limiter.
+- Two owners racing for one provider: one invitation, one membership, `s.data.roomId` equals the inviting room. Accept cannot place a provider elsewhere: `recruit:respond` takes only `invitationId` (extra roomId/jobId/workerId fields are stripped; the invite carries no roomId).
+- Forged data: price and payout are never client inputs; a proof signed by another key leaves the provider ineligible and never invited; ENS payout re-pointed, workload revoked or price raised between invite and accept means no membership or no tiles.
+- Money: acceptance pays 0; payee only for accepted tiles; total <= budget even with bench 1e7; an over-budget-priced provider is never invited.
+- Disconnects at pending, accepted-not-joined, computing and settling: no membership or stale invite left behind; the leaver is still paid for accepted tiles to its snapshot recipient; escrow finalized exactly once; no double payout.
+- Release: provider idle and re-recruitable, socket state cleared, no further task assignment, stale session token inert.
