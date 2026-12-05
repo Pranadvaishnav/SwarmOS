@@ -23,7 +23,7 @@ export function PaymentsPanel({ payments, infra, currentJobId }: { payments: Pay
       {off && <p className="note warn">Payments unavailable{infra.settlement.reason ? `: ${infra.settlement.reason}` : ''}. Accepted work will not be paid.</p>}
       {payments.length > 0 && (
         <p className="note">
-          <b className="amber mono">{fmtToken(paid)} tSWARM</b> confirmed on-chain across {confirmed.length} worker payment(s). Any unused budget is refunded to you as a separate transfer
+          <b className="amber mono">{fmtToken(paid)} tSWARM</b> confirmed on-chain across {confirmed.length} worker payment(s). Unused budget is refunded to the escrow funder as a separate transfer
           {pending > 0 ? <>, <span className="accent">{pending} pending receipt</span></> : null}
         </p>
       )}

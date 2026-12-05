@@ -34,14 +34,14 @@ export function ContributionList({ rows }: { rows: DeviceContribution[] }) {
   );
 }
 
-/** Worker payouts and the owner refund are separate on-chain transfers; never merged into one number. */
+/** Worker payouts and the refund of unused budget are separate on-chain transfers; never merged into one number. */
 export function SettlementBlock({ settlement, payments }: { settlement?: SettlementSummary; payments: PaymentEvent[] }) {
   const paid = payments.filter((p) => p.state === 'confirmed').reduce((a, p) => { try { return a + BigInt(p.amount); } catch { return a; } }, 0n);
   return (
     <dl className="settle">
       {settlement?.escrowAmount && <div><dt>Escrowed</dt><dd className="mono">{fmtToken(settlement.escrowAmount)} tSWARM{settlement.escrowTx && <> <Tx hash={settlement.escrowTx} /></>}</dd></div>}
       <div><dt>Paid to workers (separate transfers, see Worker payments)</dt><dd className="mono amber">{fmtToken(settlement?.paidTotal ?? paid)} tSWARM</dd></div>
-      {settlement?.refundAmount && <div><dt>Refund to you (one separate transfer)</dt><dd className="mono">{fmtToken(settlement.refundAmount)} tSWARM{settlement.refundTx && <> <Tx hash={settlement.refundTx} /></>}</dd></div>}
+      {settlement?.refundAmount && <div><dt>Unused budget refunded to the escrow funder (one separate transfer)</dt><dd className="mono">{fmtToken(settlement.refundAmount)} tSWARM{settlement.refundTx && <> <Tx hash={settlement.refundTx} /></>}</dd></div>}
       {settlement && <div><dt>Settlement</dt><dd className="mono">{settlement.state}</dd></div>}
     </dl>
   );
