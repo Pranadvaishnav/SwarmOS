@@ -168,9 +168,11 @@ export function createEnsClient(cfg: { rpcUrl: string; privateKey?: Hex; parentN
     network: NETWORK, publicClient, walletClient, parentName,
     resolveAgent,
     updateRecords: (name, records) => writeRecords(normalize(name), records),
-    updateWorkerRecords(name, workloads) {
+    async updateWorkerRecords(name, workloads) {
       if (!Array.isArray(workloads) || workloads.length === 0) throw new Error('at least one workload required');
-      return writeRecords(normalize(name), { workloads: [...new Set(workloads)] }); // toTextRecords rejects unsupported ids
+      const records: AgentRecordsInput = { workloads: [...new Set(workloads)] };
+      toTextRecords(records); // validate (supported ids) BEFORE anything else; only swarmos.workloads is ever written here
+      return writeRecords(normalize(name), records);
     },
     async issueWorkerName({ label, payoutAddress, records }) {
       if (!parentName) throw new Error('parentName required to issue names');

@@ -128,6 +128,7 @@ async function launchBrowserWorker(roomId, idx = 0, provide = false) {
   const send = (method, params = {}) => new Promise((res) => { const i = ++id; pending.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
   const evalJs = async (expr) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true })).result?.result?.value;
   // The device owner's consent is local storage state; seed it BEFORE the app loads (same value the consent checkboxes write).
+  await send('Page.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `localStorage.setItem('swarm:consent:v1', ${JSON.stringify(JSON.stringify(CONSENT))})` });
   await send('Page.navigate', { url: provide ? `${URL_}/` : `${URL_}/?room=${roomId}` });
   const waitFor = async (expr, label, ms = 30000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await evalJs(expr)) return; await sleep(200); } fail('browser timeout: ' + label); };
@@ -175,12 +176,13 @@ async function main() {
   const logs = diagLogs; owner.on('agent:log', (l) => logs.push(l));
   let finalState = null; owner.on('job:updated', (j) => { if (j?.state) finalState = j.state; });
 
-  const sharing = new Set();
+  const sharing = new Set(); const consented = new Set();
   const idents = new Map(); const caps = new Map();
   let directory = []; owner.on('providers:directory', (d) => { directory = d.providers; });
   let recruitSummary = null; owner.on('recruit:status', (r) => { recruitSummary = r; });
   owner.on('worker:joined', (w) => { if (w.identity?.eligible) idents.set(w.workerId, w.identity); if (w.capabilities?.benchItersPerMs) caps.set(w.workerId, w.capabilities); });
   owner.on('worker:updated', (w) => {
+    if (WL && w.sharing && w.consent?.includes(CONSENT[1])) consented.add(w.workerId);
     if (w.sharing) sharing.add(w.workerId); else sharing.delete(w.workerId);
     if (w.identity?.eligible) idents.set(w.workerId, w.identity);
     if (w.capabilities?.benchItersPerMs) caps.set(w.workerId, w.capabilities);
@@ -214,6 +216,7 @@ async function main() {
     for (const p of el) console.log('PROVIDER discoverable', p.providerId, p.ensName, 'payout', p.payoutAddress, 'price', p.price, 'bench', Math.round(p.benchItersPerMs), 'status', p.status);
   }
   if (!RECRUIT) for (let i = 0; i < 150 && sharing.size < need; i++) await sleep(100);
+  if (WL && !RECRUIT) { for (let i = 0; i < 100 && consented.size < need; i++) await sleep(100); if (consented.size < need) fail(`only ${consented.size}/${need} workers declared consent for ${CONSENT[1]}`); console.log(`consent: ${consented.size} worker(s) consented to ${CONSENT[1]}`); }
   if (!RECRUIT && sharing.size < need) fail(`only ${sharing.size}/${need} sharing workers appeared`);
   if (infra.ens.enabled && !RECRUIT) { // ENS-gated: wait for live subname issuance + resolution (Sepolia txs, serialized)
     for (let i = 0; i < 2400 && idents.size < need; i++) await sleep(100);
