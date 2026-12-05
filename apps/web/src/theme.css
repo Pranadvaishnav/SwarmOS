@@ -120,7 +120,7 @@ html.page-hidden *, html.page-hidden *::before, html.page-hidden *::after { anim
 .phases { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; }
 .phases li { display: flex; flex-direction: column; }
 .contrib { list-style: none; padding: 12px 0 0; margin: 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; font-size: 12.5px; }
-.contrib li { display: grid; grid-template-columns: minmax(0, 1.6fr) auto auto auto; gap: 4px 14px; align-items: baseline; }
+.contrib li { display: grid; grid-template-columns: minmax(0, 1.2fr) auto auto auto auto; gap: 4px 14px; align-items: baseline; }
 .contrib .ens { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .upload-card { display: flex; flex-direction: column; gap: 3px; padding: 12px 14px; border: 1px solid var(--line2); border-radius: 12px; background: var(--surface); }
 
@@ -149,3 +149,35 @@ html.page-hidden *, html.page-hidden *::before, html.page-hidden *::after { anim
 .panel.flat.summary { padding: 16px 18px 18px; }
 .panel.flat.agentp { padding: 14px 18px; }
 @media (max-width: 700px) { .panel.flat.summary, .panel.flat.agentp { padding: 14px; } }
+
+/* ---------- V3 workload UI (inputs, outputs, consent, leave) ---------- */
+.supported { font-size: 11.5px; color: var(--faint); line-height: 1.5; }
+.supported span { color: var(--dim); }
+.attach { border-top: 1px solid var(--line); }
+.attach > summary small { color: var(--faint); margin-left: 5px; }
+.attach-flag { margin-left: 10px; font-size: 10.5px; color: var(--emerald); border: 1px solid #34d39955; border-radius: 99px; padding: 0 8px; }
+.attach .field > span { font-size: 12.5px; color: var(--dim); }
+.attach input[type=file] { padding: 9px; font-size: 13px; color: var(--dim); background: var(--bg2); border-style: dashed; }
+.attach input[type=file]::file-selector-button { background: var(--surface); color: var(--text); border: 1px solid var(--line2); border-radius: 7px; padding: 6px 12px; margin-right: 12px; font: inherit; cursor: pointer; }
+.attach textarea.mono { font-size: 12.5px; }
+.note.attached { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg2); color: var(--text); }
+.note.attached .btn { min-height: 32px; padding: 3px 12px; font-size: 13px; }
+.consent-row { display: flex; gap: 11px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg2); font-size: 13px; color: var(--dim); line-height: 1.45; cursor: pointer; }
+.consent-row:has(input:checked) { border-color: #53e8f244; }
+.consent-row input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--accent); flex: none; }
+.consent-row strong { color: var(--text); font-weight: 600; }
+.consent-row small { font-size: 12px; color: var(--dim); line-height: 1.45; }
+.consent-set { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.consent-set legend { padding: 0 0 8px; font-family: var(--mono); font-size: 10.5px; letter-spacing: .13em; text-transform: uppercase; color: var(--dim); }
+.worker .consent-set { margin-top: 10px; }
+.out > div:not(.canvas-wrap):not(.cv-slot) { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.out > div:not(.canvas-wrap):not(.cv-slot) canvas { border: 1px solid var(--line2); border-radius: 10px; background: #0a0c0f; max-height: 70vh; width: auto; }
+.out-done > div:not(.canvas-wrap):not(.cv-slot) canvas { border-color: #34d39966; }
+.out p.big { font-size: clamp(26px, 5vw, 40px); letter-spacing: -.03em; color: var(--text); line-height: 1.1; }
+.out p.big small { font-size: .42em; color: var(--dim); letter-spacing: 0; margin-left: 6px; }
+.out .btn { min-height: 38px; }
+.leave-job { align-self: center; border-color: #84919e66; color: var(--dim); background: transparent; width: 100%; min-height: 48px; }
+.leave-job:hover:not(:disabled) { color: var(--text); border-color: var(--text); background: #edf1f50a; }
+
+.cv-slot[hidden] { display: none; }
+.out canvas[aria-label^="Heatmap"] { min-width: min(100%, 288px); image-rendering: pixelated !important; }

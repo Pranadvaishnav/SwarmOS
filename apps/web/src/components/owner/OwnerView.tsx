@@ -46,10 +46,11 @@ export function OwnerView({ roomId }: { roomId: string }) {
           <AgentPanel job={r.job} plan={r.plan} log={r.log} workers={r.workers} />
           <RecruitPanel recruitment={r.recruitment} directory={r.directory} state={r.job?.state} />
           <PlanPanel plan={r.job?.plan ?? null} workers={r.workers} replan={r.replan} />
-          {r.job && completed && <JobSummary job={r.job} workers={r.workers} payments={r.payments} />}
+          {r.job && completed && <JobSummary job={r.job} workers={r.workers} payments={r.payments} contributions={r.job.metrics?.contributions} settlement={r.job.settlement} timings={r.job.metrics?.phases} />}
           <section className={'panel flat out' + (completed ? ' out-done' : '')} aria-labelledby="h-out">
             <h2 id="h-out">Output {r.plan && <WorkloadBadge id={r.plan.spec.workload} />} {spec && <small className="mono">{spec.width}×{spec.height} · {spec.palette} · {spec.maxIter} iter · {spec.tileSize}px tiles</small>}</h2>
-            <CanvasStage ref={sink} spec={spec} done={r.job?.state === 'completed'} />
+            {/* Always mounted so the sink exists when job:planned arrives; hidden for non-fractal workloads. */}
+            <div className="cv-slot" hidden={!!r.plan && !spec}><CanvasStage ref={sink} spec={spec} done={r.job?.state === 'completed'} /></div>
             <OutputView output={r.output} />
           </section>
         </div>

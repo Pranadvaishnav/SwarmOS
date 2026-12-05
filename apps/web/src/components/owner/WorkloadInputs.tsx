@@ -15,8 +15,8 @@ export function WorkloadInputs({ api, disabled }: { api: Api; disabled?: boolean
   const run = async (f: () => Promise<unknown>) => { setErr(''); try { await f(); } catch (e) { setErr((e as Error).message); } };
   const up = api.upload;
   return (
-    <details className="more">
-      <summary>Attach data (image or matrices)</summary>
+    <details className="more attach" open={!!up || undefined}>
+      <summary>Attach data <small>(image or matrices)</small>{up && <span className="attach-flag mono">attached</span>}</summary>
       <div className="more-body">
         {!up ? (
           <>

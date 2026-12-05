@@ -1,6 +1,12 @@
 import type { DeviceContribution, JobPhaseTimings, JobPublic, PaymentEvent, SettlementSummary, WorkerPublic } from '@swarmos/shared';
 import { fmtDuration, fmtToken, shortHex } from '../../lib/format';
 
+const EXPLORER = 'https://signet.tachibtcscan.com/tx/';
+const txUrl = (h: string) => EXPLORER + (h.startsWith('0x') ? h : '0x' + h);
+function Tx({ hash }: { hash: string }) {
+  return <a className="txchip" href={txUrl(hash)} target="_blank" rel="noreferrer" title={hash} aria-label={`View transaction ${hash} on the Tachi explorer`}>{shortHex(hash, 8, 6)}</a>;
+}
+
 const PHASES: [keyof JobPhaseTimings, string][] = [['planMs', 'plan'], ['recruitMs', 'recruit'], ['ensVerifyMs', 'ENS verify'], ['escrowMs', 'escrow'], ['computeMs', 'compute'], ['settleMs', 'settle'], ['totalMs', 'total']];
 
 /** Measured phase durations; renders only what the coordinator actually measured. */
@@ -18,9 +24,9 @@ export function ContributionList({ rows }: { rows: DeviceContribution[] }) {
       {rows.map((r) => (
         <li key={r.workerId}>
           <span className="mono ens">{r.ensName ?? r.workerId.slice(0, 8)}</span>
-          <span className="mono">{r.verifiedUnits} verified units</span>
-          <span className="mono dim" title="Self-reported by the device">{fmtDuration(r.selfReportedComputeMs)} compute</span>
-          <span className="mono dim" title="Network and queueing time, coordinator measured">{fmtDuration(r.overheadMs)} overhead</span>
+          <span className="mono">{r.verifiedUnits} verified units{r.verifiedOps ? ` · ${r.verifiedOps.toLocaleString('en-US')} ops` : ''}</span>
+          <span className="mono dim" title="Self-reported by the device">{fmtDuration(r.selfReportedComputeMs)} self-reported compute</span>
+          <span className="mono dim" title="Network and queueing time, coordinator measured">{fmtDuration(r.overheadMs)} network + queue</span>
           <b className="mono amber">{fmtToken(r.earned)} tSWARM</b>
         </li>
       ))}
@@ -33,9 +39,9 @@ export function SettlementBlock({ settlement, payments }: { settlement?: Settlem
   const paid = payments.filter((p) => p.state === 'confirmed').reduce((a, p) => { try { return a + BigInt(p.amount); } catch { return a; } }, 0n);
   return (
     <dl className="settle">
-      {settlement?.escrowAmount && <div><dt>Escrowed</dt><dd className="mono">{fmtToken(settlement.escrowAmount)} tSWARM{settlement.escrowTx && <> <span className="dim" title={settlement.escrowTx}>{shortHex(settlement.escrowTx, 8, 6)}</span></>}</dd></div>}
-      <div><dt>Paid to workers</dt><dd className="mono amber">{fmtToken(settlement?.paidTotal ?? paid)} tSWARM</dd></div>
-      {settlement?.refundAmount && <div><dt>Refunded to owner</dt><dd className="mono">{fmtToken(settlement.refundAmount)} tSWARM{settlement.refundTx && <> <span className="dim" title={settlement.refundTx}>{shortHex(settlement.refundTx, 8, 6)}</span></>}</dd></div>}
+      {settlement?.escrowAmount && <div><dt>Escrowed</dt><dd className="mono">{fmtToken(settlement.escrowAmount)} tSWARM{settlement.escrowTx && <> <Tx hash={settlement.escrowTx} /></>}</dd></div>}
+      <div><dt>Paid to workers (separate transfers, see Worker payments)</dt><dd className="mono amber">{fmtToken(settlement?.paidTotal ?? paid)} tSWARM</dd></div>
+      {settlement?.refundAmount && <div><dt>Refund to you (one separate transfer)</dt><dd className="mono">{fmtToken(settlement.refundAmount)} tSWARM{settlement.refundTx && <> <Tx hash={settlement.refundTx} /></>}</dd></div>}
       {settlement && <div><dt>Settlement</dt><dd className="mono">{settlement.state}</dd></div>}
     </dl>
   );
@@ -65,14 +71,14 @@ export function JobSummary({ job, workers, payments, contributions, settlement, 
       <dl className="sum-nums">
         <div><dt>Tiles verified</dt><dd className="mono">{job.acceptedTiles} / {job.totalTiles}</dd></div>
         <div><dt>Wall time</dt><dd className="mono">{m ? fmtDuration(m.wallMs) : '—'}</dd></div>
-        <div><dt>Device compute</dt><dd className="mono" title="Sum of device self-reported times">{m ? fmtDuration(m.computeMsTotal) : '—'}</dd></div>
+        <div><dt>Device compute (self-reported)</dt><dd className="mono" title="Sum of device self-reported times">{m ? fmtDuration(m.computeMsTotal) : '—'}</dd></div>
         <div><dt>Spent</dt><dd className="mono amber">{fmtToken(job.spent)} tSWARM</dd></div>
       </dl>
       {timings && <PhaseTimings timings={timings} />}
       <SettlementBlock settlement={settlement} payments={payments} />
       {contributions ? <ContributionList rows={contributions} /> : fallback.length > 0 && (
         <ul className="contrib" aria-label="Per-device contribution">
-          {fallback.map((r) => <li key={r.workerId}><span className="mono ens">{r.ensName ?? r.workerId.slice(0, 8)}</span><span className="mono">{r.verifiedUnits} tiles</span><span className="mono dim" title="Self-reported by the device">{fmtDuration(r.selfReportedComputeMs)} compute</span><b className="mono amber">{fmtToken(r.earned)} tSWARM</b></li>)}
+          {fallback.map((r) => <li key={r.workerId}><span className="mono ens">{r.ensName ?? r.workerId.slice(0, 8)}</span><span className="mono">{r.verifiedUnits} tiles</span><span className="mono dim" title="Self-reported by the device">{fmtDuration(r.selfReportedComputeMs)} self-reported compute</span><b className="mono amber">{fmtToken(r.earned)} tSWARM</b></li>)}
         </ul>
       )}
       <p className="note">Tiles are spot-checked by sampling. That is not a proof of computation, and the coordinator is centralized.</p>
