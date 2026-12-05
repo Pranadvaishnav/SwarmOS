@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { EV, LIMITS, MandelbrotSpecSchema } from '@swarmos/shared';
+import { EV } from '@swarmos/shared';
 import type { JobPlan, JobPublic, PaymentEvent, RoomState, TaskAssigned, WorkerPublic } from '@swarmos/shared';
 import { colorize } from '@swarmos/compute';
 import { getSocket, store } from '../../socket';
-import { WorkerPool, runBenchmark } from '../../worker/pool';
+import { PREFETCH_DECLARED, WorkerPool, runBenchmark } from '../../worker/pool';
+import { checkAssignment, loadConsent } from '../../worker/task';
 import { upsertPayment } from '../../lib/useOwnerRoom';
 import { forgetEns, loadOrCreateWallet, loadStoredEns, signProof, storeEns } from '../../wallet';
 import { useWakeLock } from '../../lib/useWakeLock';
@@ -12,7 +13,9 @@ import type { Preview, Running } from './ArrivalCard';
 import { ConsentCard } from './ConsentCard';
 import { Earnings } from './Earnings';
 import { IdentityCard } from './IdentityCard';
+import { LeaveJobButton } from './LeaveJobButton';
 import { MeStrip } from './MeStrip';
+import { WorkloadConsent } from './WorkloadConsent';
 
 const MAX_THUMBS = 8;
 
@@ -46,7 +49,7 @@ export function WorkerView({ roomId, session, bench: sessionBench, onStop }: { r
   const caps = (b: number, c: number) => ({
     cores: Math.max(1, Math.min(64, navigator.hardwareConcurrency || 1)),
     userAgentClass: (/Mobi|Android|iPhone/i.test(navigator.userAgent) ? 'mobile' : 'desktop') as 'mobile' | 'desktop',
-    benchItersPerMs: b, maxConcurrent: c,
+    benchItersPerMs: b, maxConcurrent: c, prefetch: PREFETCH_DECLARED,
   });
   const nonce = useRef<string | null>(null);
   const [claimed, setClaimed] = useState<string | null>(null);
@@ -55,7 +58,7 @@ export function WorkerView({ roomId, session, bench: sessionBench, onStop }: { r
     const ensName = loadStoredEns(addr) ?? undefined;
     const proof = nonce.current ? signProof(roomId, nonce.current) ?? undefined : undefined; // old server: no nonce, no proof
     if (ensName) setClaimed(ensName);
-    getSocket().emit(EV.workerRegister, { label: l, capabilities: caps(b, c), payoutAddress: addr, ...(ensName ? { ensName } : {}), ...(proof ? { proof } : {}) });
+    getSocket().emit(EV.workerRegister, { label: l, capabilities: caps(b, c), payoutAddress: addr, workloads: loadConsent(), ...(ensName ? { ensName } : {}), ...(proof ? { proof } : {}) });
   };
   // Remember the name issued/verified for THIS wallet so the next session re-claims it instead of minting.
   const meId = me?.identity;
@@ -93,30 +96,35 @@ export function WorkerView({ roomId, session, bench: sessionBench, onStop }: { r
     const patch = (id: string, f: (j: Running) => Running) => setJobs((r) => (r[id] ? { ...r, [id]: f(r[id]) } : r));
     const onAssigned = async (t: TaskAssigned) => {
       if (!sharingRef.current) return;
-      const spec = MandelbrotSpecSchema.safeParse(t.spec);
-      if (!spec.success || t.rect.w > LIMITS.maxTile || t.rect.h > LIMITS.maxTile) return;
+      // Registered kernels only, only workloads this device consented to, exact input length (the worker thread re-checks).
+      const chk = checkAssignment(t, loadConsent());
+      if (!chk.ok) return;
       s.emit(EV.taskAccepted, { assignmentId: t.assignmentId });
       setOrchestrator(t.ownerAgent);
       setJobs((r) => ({ ...r, [t.assignmentId]: { taskId: t.taskId, owner: t.ownerAgent, fraction: 0 } }));
       let lastSent = 0;
       try {
-        const res = await p.run({ spec: spec.data, rect: t.rect }, (f) => {
+        const res = await p.run({ spec: chk.spec, unit: chk.unit, input: chk.input }, (f) => {
           patch(t.assignmentId, (j) => ({ ...j, fraction: f }));
           if (Date.now() - lastSent > 500) { lastSent = Date.now(); s.emit(EV.taskProgress, { assignmentId: t.assignmentId, fraction: f }); }
-        });
+        }, t.assignmentId);
         s.emit(EV.taskCompleted, { assignmentId: t.assignmentId, computeMs: res.computeMs }, res.buffer);
         setDone((n) => n + 1);
-        const counts = new Uint16Array(res.buffer);
-        const px = counts.length === t.rect.w * t.rect.h ? colorize(counts, spec.data.maxIter, spec.data.palette) : undefined;
-        if (px) setRecent((r) => [{ w: t.rect.w, h: t.rect.h, px }, ...r].slice(0, MAX_THUMBS));
-      } catch { /* terminated or failed: server reassigns on timeout/stop */ }
+        if (chk.unit.kind === 'rect') {
+          const { w, h } = chk.unit;
+          const px = chk.spec.workload === 'mandelbrot-v1' ? (res.buffer.byteLength === w * h * 2 ? colorize(new Uint16Array(res.buffer), chk.spec.maxIter, chk.spec.palette) : undefined)
+            : chk.spec.workload === 'image-filter-v1' && res.buffer.byteLength === w * h * 4 ? new Uint8ClampedArray(res.buffer.slice(0)) : undefined;
+          if (px) setRecent((r) => [{ w, h, px: px as Uint8ClampedArray<ArrayBuffer> }, ...r].slice(0, MAX_THUMBS));
+        }
+      } catch (e) { if ((e as Error).message === 'queue full') console.warn('swarmos: local queue full; unit left to the server timeout', t.taskId); /* else terminated/cancelled/failed: the server re-queues it */ }
       setJobs((r) => { const { [t.assignmentId]: _x, ...rest } = r; return rest; });
     };
     const onJobUpd = (j: JobPublic) => setJob({ state: j.state, plan: j.plan });
     const onPlanned = (plan: JobPlan) => setJob((j) => ({ state: j?.state ?? 'running', plan }));
     const onRejected = () => setRejected((n) => n + 1);
+    const onRevoked = (e: { assignmentId?: string }) => { if (e?.assignmentId) p.cancel(e.assignmentId); }; // revoked queued unit is never computed
     s.on('connect', join); s.on('disconnect', onDisc);
-    s.on(EV.jobUpdated, onJobUpd); s.on(EV.jobPlanned, onPlanned); s.on(EV.taskAssigned, onAssigned); s.on(EV.taskRejected, onRejected);
+    s.on(EV.jobUpdated, onJobUpd); s.on(EV.jobPlanned, onPlanned); s.on(EV.taskAssigned, onAssigned); s.on(EV.taskRejected, onRejected); s.on(EV.taskReassigned, onRevoked);
     s.on(EV.workerJoined, onWorker); s.on(EV.workerUpdated, onWorker);
     s.on(EV.paymentPending, onPay); s.on(EV.paymentConfirmed, onPay); s.on(EV.paymentFailed, onPay);
     const hb = setInterval(() => s.emit(EV.workerHeartbeat), 10_000);
@@ -129,7 +137,7 @@ export function WorkerView({ roomId, session, bench: sessionBench, onStop }: { r
     } else if (s.connected) join();
     return () => {
       clearInterval(hb); s.off('connect', join); s.off('disconnect', onDisc);
-      s.off(EV.jobUpdated, onJobUpd); s.off(EV.jobPlanned, onPlanned); s.off(EV.taskAssigned, onAssigned); s.off(EV.taskRejected, onRejected);
+      s.off(EV.jobUpdated, onJobUpd); s.off(EV.jobPlanned, onPlanned); s.off(EV.taskAssigned, onAssigned); s.off(EV.taskRejected, onRejected); s.off(EV.taskReassigned, onRevoked);
       s.off(EV.workerJoined, onWorker); s.off(EV.workerUpdated, onWorker);
       s.off(EV.paymentPending, onPay); s.off(EV.paymentConfirmed, onPay); s.off(EV.paymentFailed, onPay);
       p.terminateAll();
@@ -186,11 +194,13 @@ export function WorkerView({ roomId, session, bench: sessionBench, onStop }: { r
 
         <MeStrip me={me} sharing={sharing} payments={payments} welcomeBack={!!claimed && me?.identity?.ensName === claimed && !!me.identity.eligible} />
 
+        <WorkloadConsent onChange={() => benchRef.current != null && register(benchRef.current, pool.current.max, labelRef.current || 'browser')} />
         <ArrivalCard jobs={jobs} recent={recent} rendered={done} owner={orchestrator} max={conc} />
 
         {!sharing && !session && <ConsentCard ready={status === 'joined'} benching={status === 'benchmarking'} bench={bench} sharing={sharing} conc={conc} label={label}
           wake={wake} wakeSupported={wl.supported} wakeHeld={wl.held}
           onStart={start} onConc={changeConc} onLabel={setLabel} onWake={setWake} />}
+        {sharing && job?.state === 'running' && <LeaveJobButton onLeft={() => { toggle(false); onStop?.(); }} />}
         {sharing && Object.keys(jobs).length === 0 && <p className="recruitline" aria-live="polite">{recruitLine()}</p>}
         <details className="more panel-more">
           <summary>Identity, payouts &amp; wallet</summary>

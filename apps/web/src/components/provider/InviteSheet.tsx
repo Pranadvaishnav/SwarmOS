@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import type { InvitationPublic } from '@swarmos/shared';
-import { fmtToken } from '../../lib/format';
+import { fmtOps, fmtToken } from '../../lib/format';
 import { AgentOrb } from '../swarm/AgentOrb';
 
 function useCountdown(until: number) {
@@ -11,6 +11,15 @@ function useCountdown(until: number) {
 }
 
 /** AirDrop-style request sheet. Everything shown comes from the server's InvitationPublic. */
+const WORKLOAD_LINE: Record<string, string> = {
+  'mandelbrot-v1': 'Computes tiles of a Mandelbrot image.',
+  'image-filter-v1': 'Processes tiles of an image the task owner uploaded.',
+  'matmul-v1': 'Multiplies blocks of two matrices the task owner uploaded.',
+  'montecarlo-pi-v1': 'Runs random-sample batches to estimate pi.',
+};
+/** Plain-language description of what the device will run; unknown ids never claim to be Mandelbrot. */
+const workloadLine = (id: string) => WORKLOAD_LINE[id] ?? 'A built-in SwarmOS workload.';
+
 export function InviteSheet({ inv, waiting, onRespond }: { inv: InvitationPublic; waiting: boolean; onRespond: (accept: boolean) => void }) {
   const reduce = useReducedMotion();
   const left = useCountdown(inv.expiresAt);
@@ -25,11 +34,11 @@ export function InviteSheet({ inv, waiting, onRespond }: { inv: InvitationPublic
         <dl className="sheet-facts">
           <div><dt>Workload</dt><dd className="mono">{inv.workload}</dd></div>
           <div><dt>Tiles</dt><dd className="mono">{inv.estTiles}</dd></div>
-          <div><dt>Compute</dt><dd className="mono">≈ {inv.estGigaIters.toFixed(2)} GI</dd></div>
+          <div><dt>Compute</dt><dd className="mono">≈ {fmtOps(inv.estGigaIters)}</dd></div>
           <div><dt>Duration</dt><dd className="mono">{inv.estDurationSec != null ? `≈ ${inv.estDurationSec < 1 ? '<1' : Math.round(inv.estDurationSec)} s` : 'unknown'}</dd></div>
         </dl>
         <p className="sheet-reward">Estimated reward ≈ <b className="mono amber">{fmtToken(inv.estReward)} tSWARM</b> <span className="dim">(paid only for verified work)</span></p>
-        <p className="note">Runs only the built-in Mandelbrot workload in a Web Worker. Accepting authorizes this one job; you can stop anytime.</p>
+        <p className="note">{workloadLine(inv.workload)} Runs only in a Web Worker. Accepting authorizes this one job; you can stop anytime.</p>
         <div className="sheet-expiry mono" aria-live="off">{waiting ? 'Waiting for the agent…' : left > 0 ? `Expires in ${left}s` : 'Expiring…'}</div>
         <div className="sheet-bar" aria-hidden><i style={{ width: Math.min(100, (left / 20) * 100) + '%' }} /></div>
         <div className="sheet-actions">

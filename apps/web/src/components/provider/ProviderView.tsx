@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { ProviderPublic } from '@swarmos/shared';
 import { useProvider } from '../../lib/useProvider';
+import { WorkloadConsent, WORKLOAD_CONSENT_TEXT } from '../worker/WorkloadConsent';
 import { fmtToken, shortHex } from '../../lib/format';
 import { AgentOrb } from '../swarm/AgentOrb';
 import { Spinner } from '../swarm/icons';
@@ -63,12 +64,13 @@ export function ProviderView() {
               <h1>Offer computing power</h1>
               <p>Be discoverable to AI agents. An agent can ask to use this device; nothing runs unless you accept each request.</p>
             </div>
+            <WorkloadConsent value={pv.consent} onSet={pv.setConsent} />
             {pv.closed && <div className="banner" role="status">{closedText(pv.closed)} <button className="linkbtn" onClick={pv.dismissClosed}>Dismiss</button></div>}
             {pv.released && <div className="banner" role="status">The agent released your device. {pv.released}</div>}
             {pv.error && <div className="banner bad" role="alert">{pv.error}</div>}
             <section className="panel consent" aria-labelledby="h-prov-consent">
               <h2 id="h-prov-consent">Before you start</h2>
-              <p className="consent-main">While available, only the coordinator and agents with an open task can see your device class, speed and ENS name. Each request shows what it would run and pay, and runs <b>only the built-in Mandelbrot workload</b> in a Web Worker. You can stop being available at any time. You earn test tokens only.</p>
+              <p className="consent-main">While available, only the coordinator and agents with an open task can see your device class, speed and ENS name. Each request shows what it would run and pay, and runs <b>only the audited built-in workloads you ticked above</b> in a Web Worker (never downloaded code). You can stop being available at any time. You earn test tokens only.</p>
               <label className="field">
                 <span className="eyebrow">Device name</span>
                 <input value={name} maxLength={32} onChange={(e) => setName(e.target.value)} placeholder="optional, e.g. my-phone" />
@@ -105,6 +107,10 @@ export function ProviderView() {
               </div>
             </div>
             {pv.payments.length > 0 && <Earned earned={earned} pending={pending} payments={pv.payments} />}
+            <details className="more consent-fold">
+              <summary>Authorized workloads: {(pv.consent ?? []).map((w) => WORKLOAD_CONSENT_TEXT[w]?.name ?? w).join(', ')}</summary>
+              <WorkloadConsent value={pv.consent} onSet={pv.setConsent} />
+            </details>
             <p className="note center">Status from the coordinator: {me ? me.status : 'registering'}. Heartbeats keep you listed; closing this tab removes you.</p>
           </>
         )}

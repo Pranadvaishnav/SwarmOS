@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { Server, type Socket } from 'socket.io';
 import {
   EV, JobCreateSchema, RoomJoinSchema, TaskCompletedSchema, TaskProgressSchema,
-  WorkerAvailabilitySchema, WorkerRegisterSchema, ProviderSetSchema, RecruitRespondSchema,
+  WorkerAvailabilitySchema, WorkerLeaveSchema, WorkerRegisterSchema, ProviderSetSchema, RecruitRespondSchema,
 } from '@swarmos/shared';
 import { randomBytes } from 'node:crypto';
 import { RoomManager, type Room, type WorkerRec } from './rooms';
@@ -16,7 +16,8 @@ import { createPlanner, LlmPlanner } from './planner';
 import { IdentityService } from './identity';
 import { SettlementService } from './settlement';
 import { Journal } from './journal';
-import { TokenBucket } from './ratelimit';
+import { PacketLimiter } from './ratelimit';
+import { mountUploadRoute } from './uploads';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, '../../..');
@@ -68,7 +69,9 @@ rooms.infra = () => ({
     : { kind: 'deterministic' as const, model: null },
 });
 console.log('[infra]', JSON.stringify(rooms.infra()));
-const orch = new Orchestrator(io, rooms, planner, identity, settlement);
+const orch = new Orchestrator(io, rooms, planner, identity, settlement, { recruitWaitMs: 60_000 });
+// Owner uploads (images / matrices): HTTP, owner-token auth, in-memory only (see uploads.ts). Mounted before the SPA fallback.
+mountUploadRoute(app, rooms, orch.uploads);
 // Room GC: evict rooms idle (no sockets, nothing in flight) for ROOM_IDLE_MS (default 15 min); never during a job or settlement.
 setInterval(() => {
   const gone = rooms.sweep((id) => io.sockets.adapter.rooms.get(id)?.size ?? 0, (r) => orch.isBusy(r), Number(process.env.ROOM_IDLE_MS ?? 15 * 60_000));
@@ -85,7 +88,7 @@ orch.registry.onChange = () => {
 setInterval(() => orch.sweepProviders(), 5_000).unref();
 app.get('/api/infra', (_q, r) => r.json(rooms.infra!()));
 
-interface SockData { roomId?: string; role?: 'owner' | 'worker'; workerId?: string; bucket: TokenBucket }
+interface SockData { roomId?: string; role?: 'owner' | 'worker'; workerId?: string; bucket: PacketLimiter }
 const dataOf = (s: Socket) => s.data as SockData;
 const toArrayBuffer = (v: unknown): ArrayBuffer | null => {
   if (v instanceof ArrayBuffer) return v;
@@ -97,10 +100,10 @@ const ackOf = (a: unknown): Ack => (typeof a === 'function' ? (a as Ack) : () =>
 
 io.on('connection', (socket) => {
   const d = dataOf(socket);
-  d.bucket = new TokenBucket();
+  d.bucket = new PacketLimiter();
   let lastLimitNotice = 0;
   socket.use((pkt, next) => {
-    if (d.bucket.take()) return next();
+    if (d.bucket.take(pkt[0])) return next();
     const ack = pkt[pkt.length - 1];
     if (typeof ack === 'function') (ack as Ack)({ ok: false, error: 'rate_limited' });
     else if (Date.now() - lastLimitNotice > 1000) { lastLimitNotice = Date.now(); socket.emit(EV.error, { error: 'rate_limited' }); }
@@ -160,10 +163,11 @@ io.on('connection', (socket) => {
     const p = WorkerRegisterSchema.safeParse(payload);
     if (!p.success) return a({ ok: false, error: 'invalid payload' });
     x.w.pub.label = p.data.label; x.w.pub.capabilities = p.data.capabilities;
+    if (p.data.workloads) x.w.pub.consent = [...new Set(p.data.workloads)]; // device consent, applied before scheduling sees it
     orch.log(x.room, 'discover', `discovered worker ${p.data.label}: ${p.data.capabilities.cores} cores, ${p.data.capabilities.benchItersPerMs.toFixed(0)} iters/ms, max ${p.data.capabilities.maxConcurrent} concurrent`);
     orch.syncWorker(x.room, x.w);
     a({ ok: true });
-    void orch.registerIdentity(x.room, x.w, { ensName: p.data.ensName, payoutAddress: p.data.payoutAddress, proof: p.data.proof });
+    void orch.registerIdentity(x.room, x.w, { ensName: p.data.ensName, payoutAddress: p.data.payoutAddress, proof: p.data.proof, workloads: p.data.workloads });
   });
 
   socket.on(EV.workerAvailability, (payload: unknown, ack?: Ack) => {
@@ -176,6 +180,14 @@ io.on('connection', (socket) => {
     x.w.holdUntil = undefined; // client is mounted and listening
     orch.log(x.room, 'discover', `${x.w.pub.label} ${p.data.sharing ? 'is now sharing compute' : 'stopped sharing compute'}`);
     orch.syncWorker(x.room, x.w);
+    a({ ok: true });
+  });
+
+  socket.on(EV.workerLeave, (payload: unknown, ack?: Ack) => {
+    const a = ackOf(ack);
+    const x = workerRec(); if (!x) return a({ ok: false, error: 'not a worker in a room' });
+    if (!WorkerLeaveSchema.safeParse(payload ?? {}).success) return a({ ok: false, error: 'invalid payload' });
+    orch.leaveJob(x.room, x.w);
     a({ ok: true });
   });
 
@@ -217,7 +229,7 @@ io.on('connection', (socket) => {
     const r = ownerRoom(); if (!r) return a({ ok: false, error: 'owner only' });
     const p = JobCreateSchema.safeParse(payload);
     if (!p.success) return a({ ok: false, error: 'invalid payload' });
-    a(await orch.createJob(r, p.data.prompt, p.data.budget, p.data.recruit));
+    a(await orch.createJob(r, p.data.prompt, p.data.budget, p.data.recruit, { uploadId: p.data.uploadId, shareDataConsent: p.data.shareDataConsent }));
   });
 
   socket.on(EV.jobCancel, (_p: unknown, ack?: Ack) => {

@@ -9,24 +9,25 @@ const EXAMPLES = [
   'Full Mandelbrot overview, 1080p, mono',
 ];
 
-export function Composer({ active, ready, planSummary }: { active: boolean; ready: boolean; planSummary?: string }) {
+export function Composer({ active, ready, planSummary, extra }: { active: boolean; ready: boolean; planSummary?: string; extra?: { uploadId?: string; shareDataConsent?: boolean } }) {
   const [prompt, setPrompt] = useState(EXAMPLES[0]);
   const [budget, setBudget] = useState(10);
   const [err, setErr] = useState('');
   const submit = () => {
     setErr('');
-    getSocket().emit(EV.jobCreate, { prompt, budget, recruit: true }, (r: { ok: boolean; error?: string }) => { if (!r.ok) setErr(r.error ?? 'failed'); });
+    getSocket().emit(EV.jobCreate, { prompt, budget, recruit: true, ...extra }, (r: { ok: boolean; error?: string }) => { if (!r.ok) setErr(r.error ?? 'failed'); });
   };
   return (
     <section className="panel" aria-labelledby="h-compose">
       <h2 id="h-compose">Task the agent</h2>
       <label className="field">
         <span className="sr-only">Prompt</span>
-        <textarea value={prompt} maxLength={LIMITS.maxPromptChars} rows={3} onChange={(e) => setPrompt(e.target.value)} placeholder="Describe the render in plain language" />
+        <textarea value={prompt} maxLength={LIMITS.maxPromptChars} rows={3} onChange={(e) => setPrompt(e.target.value)} placeholder="Describe the task in plain language" />
       </label>
       <div className="chips" role="group" aria-label="Example prompts">
         {EXAMPLES.map((ex) => <button key={ex} type="button" className="chip" onClick={() => setPrompt(ex)}>{ex}</button>)}
       </div>
+      <p className="supported" aria-label="Supported workloads">Supported: <span>fractal render</span> &middot; <span>image filter</span> &middot; <span>matrix multiply</span> &middot; <span>Monte Carlo π</span></p>
       <div className="row">
         <label className="field inline">
           <span>Max budget</span>

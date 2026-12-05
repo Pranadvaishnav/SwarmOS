@@ -2,11 +2,11 @@
 
 **Your agent. A thousand computers.**
 
-**Live demo:** https://swarmos-production.up.railway.app (exact deployed commit: `GET /api/version` on that URL)
+**Live demo:** https://swarmos-production.up.railway.app (exact deployed commit: `GET /api/version` on that URL). The V3 build on branch `v3` is not deployed publicly yet. The last public revision with a recorded live run is `0ee371f` (V2); see [docs/EVIDENCE.md](docs/EVIDENCE.md).
 
 **Source:** https://github.com/Pranadvaishnav/SwarmOS
 
-SwarmOS enables AI agents to independently discover, recruit and compensate computing devices through a consent-driven, AirDrop-inspired interaction. Devices opt in on the website, an owner gives the agent a task, and the agent invites only the devices that are available and eligible. Each invited device shows a request and waits for Accept or Decline. Accepted devices run real Mandelbrot tiles in their Web Workers, the coordinator spot-checks every tile (probabilistic, not proof of computation), and each device is paid in a test ERC-20 (tSWARM) on Tachi (Bitcoin Signet).
+SwarmOS enables AI agents to independently discover, recruit and compensate computing devices through a consent-driven, AirDrop-inspired interaction. Devices opt in on the website and choose which workloads they may run. An owner gives the agent a task, and the agent invites only the devices that are available and eligible for that workload. Each invited device shows a request and waits for Accept or Decline. Accepted devices run one of four audited, predefined workloads in their Web Workers. The coordinator spot-checks the results (probabilistic, not proof of computation), and each device is paid in a test ERC-20 (tSWARM) on Tachi (Bitcoin Signet).
 
 **What this is not.** This is not a native Apple AirDrop integration. There is no Bluetooth or proximity detection and no OS-level notifications. Only devices that opted in on the website, and that are connected to it, can be invited. "AirDrop-inspired" describes the accept-before-anything-runs interaction, nothing more.
 
@@ -14,21 +14,39 @@ Testnet prototype. Test tokens only. See [SECURITY.md](SECURITY.md) for the thre
 
 ## How it works
 
-1. **A device opts in.** On the website, the device taps **Offer computing power**, optionally names itself, and taps **Make me available**. A wallet for test tokens is created in that browser, and its key stays there. While the tab is open, the device is listed as available.
-2. **An owner gives the agent a task** (for example, a render of a fractal view). The coordinator sets the budget, capped at 25 test tokens (5 on the public deployment).
-3. **The agent selects.** A deterministic filter keeps only devices that are idle, have an ENS identity that passes the eligibility check, support `mandelbrot-v1`, and have a price the budget can cover. One Gemini call (`gemini-3.1-flash-lite`, validated against zod and `LIMITS`) then chooses the split across those candidates. If validation fails, a deterministic planner takes over and is labelled as such.
-4. **Invitations.** Each selected device gets a request popup on its screen. It shows the workload, tile count, compute estimate, an estimated reward (labelled as an estimate, paid only for verified work), and a 20-second expiry. The device taps **Accept** or **Decline**.
-5. **Accepted devices join automatically.** On accept, the server re-resolves the device's ENS name without cache and checks that the payout address still matches the proven key. The device then joins the job as a worker, and the screen shows "agent is entering your device". Acceptance authorizes that one job only.
-6. **Tiles run** in Web Workers. The coordinator assigns single-use tile assignments and rejects stale, duplicate, or wrong-worker results. A device that drops has its unfinished tiles reassigned.
-7. **Spot-check.** The coordinator recomputes 24 sampled pixels per tile. This is probabilistic coordinator-side verification, **not** proof of computation.
-8. **Payout.** Accepted work is priced with the device's ENS price and paid in tSWARM on Tachi Signet, one payout per (job, worker). The receipt id is unique on-chain. The UI shows `confirmed` only after the receipt status is verified. Acceptance itself pays nothing.
+1. **A device opts in.** On the website, the device taps **Offer computing power**, optionally names itself, ticks the workloads it allows (at least one), and taps **Make me available**. A wallet for test tokens is created in that browser, and its key stays there. While the tab is open, the device is listed as available. Its workload choice is published to its ENS record `swarmos.workloads`.
+2. **An owner gives the agent a task** in plain language. For workloads that take data, the owner can attach an image or two matrices. Uploads need an explicit tick that the data will be sent to other people's devices. The budget is capped at 25 test tokens (5 on the public deployment).
+3. **Gemini chooses the workload.** One Gemini call (`gemini-3.1-flash-lite`) picks one supported workload and its parameters, or refuses with a reason. Its output is validated against zod schemas, `LIMITS` and the budget. A refusal stands only if the deterministic classifier also finds no supported workload. Otherwise the deterministic planner plans the job, and the UI says which planner ran.
+4. **The agent selects devices per workload.** A deterministic filter keeps only devices that are idle, have an ENS identity that passes the eligibility check, advertise the job's workload in `swarmos.workloads`, and have a price the budget can cover. One Gemini call then chooses the split across those candidates.
+5. **Invitations.** Each selected device gets a request popup. It shows the workload, the number of units, a compute estimate, an estimated reward (labelled as an estimate, paid only for verified work), and a 20-second expiry. The device taps **Accept** or **Decline**.
+6. **Accepted devices join automatically.** On accept, the server re-resolves the device's ENS name without cache, checks that the payout address still matches the proven key, and checks that the workload is still supported. The device then joins as a worker, and the screen shows "The agent is entering your device". Acceptance authorizes that one job only.
+7. **Units run** in a persistent Web Worker pool with a bounded queue. The coordinator issues single-use assignments and rejects stale, duplicate, or wrong-worker results. A device that drops has its unfinished units reassigned.
+8. **Spot-check.** The coordinator recomputes sampled outputs for each unit. The method depends on the workload (see [Workloads](#workloads)). This is probabilistic coordinator-side verification, **not** proof of computation.
+9. **Payout.** Verified units are priced with the device's ENS price and the workload's operation count, and paid in tSWARM on Tachi Signet, one payout per (job, worker). The receipt id is unique on-chain. The UI shows `confirmed` only after the receipt status is verified. Acceptance itself pays nothing.
+10. **Leave or drop.** A device can press **Leave job**. Its verified units stay paid. Units still in flight are revoked and reassigned, and they are not paid.
+11. **Summary and refund.** The job summary shows measured phase timings, per-device contributions (verified units, and device compute time labelled as self-reported), payouts, and any unused escrow. The refund is a separate on-chain transfer to the escrow funder, shown apart from the worker payouts.
 
 **QR as fallback.** The owner can still invite a device directly with a QR code or link (under "Invite a device directly"). The invitation flow above is the default path. The direct path skips the discovery step and uses the same ENS checks and payouts.
+
+## Workloads
+
+Four predefined workloads are supported. Each is an audited kernel in `packages/compute`. No user code is ever executed. Unknown workload ids are rejected and are never mapped to another workload (`parseWorkloadSpec` in `packages/shared/src/workloads.ts`).
+
+| Id | What it does | How it is verified | What each device receives |
+|---|---|---|---|
+| `mandelbrot-v1` | Escape-time Mandelbrot tiles (Uint16 iteration counts) | 24 sampled pixels per tile are recomputed by the coordinator | Tile parameters only (numbers, no personal data) |
+| `image-filter-v1` | On an owner's RGBA image (at most 1024 px per side and 1,048,576 pixels): grayscale, Sobel edge, integer Gaussian blur, sharpen, brightness and contrast | 24 sampled pixels per unit are recomputed | The pixels of its tile plus a halo of the owner's image. This is someone else's data, and the device consents to it separately |
+| `matmul-v1` | Exact integer product C = A·B (Int32 result). Dimensions up to 256, entries within ±1000 | 24 sampled output entries per unit are recomputed | Its rows of A and all of B. The numbers are seeded or the owner's own |
+| `montecarlo-pi-v1` | Estimates π from seeded random points in batches | A batch of at most 2M samples is recomputed exactly. A larger batch is recomputed with probability 2M / batch size. Every batch also passes a plausibility test (hit rate within 8σ of π/4) | The batch index and sample count only |
+
+All verification is sampled or probabilistic. None of it is proof of computation. The image and matmul checks are sampled, and the Monte Carlo check is partial for large batches.
+
+Live runs recorded in [docs/EVIDENCE.md](docs/EVIDENCE.md) (local server, live ENS, Tachi and Gemini): `image-filter-v1` (a recruited job, paid, with refund), `matmul-v1` (96×96 · 96×96, 4 of 4 units), and `montecarlo-pi-v1` (3,000,000 samples in 6 batches). Each is recorded once in EVIDENCE.md. None has a public run yet.
 
 ## Two layers: presence and identity
 
 - **Presence (ephemeral).** Whether a device is online and available is a Socket.IO connection. It lives in memory, expires on disconnect or after 30 seconds without a heartbeat, and is removed at once if the device stops being available. Presence is not stored and is not an identity.
-- **Identity (persistent).** The coordinator issues an ENS subname on Sepolia for each device. That name is the device's identity: its capabilities (workload, price), and its payout address. It is re-claimed, not re-minted, on return.
+- **Identity (persistent).** The coordinator issues an ENS subname on Sepolia for each device. That name is the device's identity: its workloads, its price, and its payout address. It is re-claimed, not re-minted, on return.
 - **Economic relationship.** Tachi carries the money. Escrow, per-device payouts and refunds happen on Tachi Signet, and only after verified work.
 
 ## Architecture
@@ -36,8 +54,9 @@ Testnet prototype. Test tokens only. See [SECURITY.md](SECURITY.md) for the thre
 ```mermaid
 flowchart LR
   Owner[Owner browser<br/>React UI] -- Socket.IO --> Server
+  Owner -- upload, HTTP --> Server
   Provider[Provider browser<br/>opted in, Web Worker] -- Socket.IO presence --> Server
-  Provider -- accept / tiles --> Server
+  Provider -- accept / units --> Server
   subgraph Server[Coordinator - Express + Socket.IO]
     Reg[Provider registry<br/>in memory, presence only]
     Filt[Deterministic filter]
@@ -45,9 +64,11 @@ flowchart LR
     Sched[Scheduler<br/>single-use assignments, spot-check]
     Ident[Identity<br/>ENS resolve + issue]
     Settle[Settlement<br/>journal + payouts]
+    Up[Uploads<br/>memory only, 30 min]
   end
   Reg --> Filt --> Planner --> Sched
   Ident --> Filt
+  Up --> Sched
   Sched --> Settle
   Ident -- resolve / issue --> ENS[(ENS - Sepolia)]
   Settle -- escrow / payout --> Tachi[(tSWARM on Tachi Signet)]
@@ -61,14 +82,16 @@ flowchart LR
 
 | Record | Standard | Used for |
 |---|---|---|
-| `addr` at coin type `0xD4434849` | ENSIP-11 (Tachi chain id `0x54434849`) | Payout address; snapshotted at the device's first accepted tile |
+| `addr` at coin type `0xD4434849` | ENSIP-11 (Tachi chain id `0x54434849`) | Payout address; snapshotted at the device's first accepted unit |
 | `agent-context` | ENSIP-26 | Agent context |
 | `agent-endpoint[web]` | ENSIP-26 | Endpoint. The orchestrator record points at the public URL |
-| `swarmos.workloads` | custom | Comma list. Must include `mandelbrot-v1` to be recruited |
-| `swarmos.price` | custom | Integer price in tSWARM base units, used for the estimate and the payment |
+| `swarmos.workloads` | custom | Comma list of the workloads this device consents to run. Eligibility is per workload |
+| `swarmos.price` | custom | Integer price in tSWARM base units per 10^9 operations, used for the estimate and the payment |
 | `swarmos.role` | custom | Role label (worker or orchestrator) |
 
-**How resolution drives eligibility and payout.** `resolve()` reads the records and returns an eligibility verdict. A device is eligible only if it advertises `mandelbrot-v1`, has an integer price, and has a payout address. Failures return an ineligible identity with a reason and never throw into the scheduler. The same check runs at selection (before an invitation is sent) and again on accept (with the cache bypassed). The recipient and price are taken at the device's first accepted tile and recorded with the payment. Later record changes or reconnects do not redirect it.
+**Per-workload capability.** A job is offered only to devices whose `swarmos.workloads` includes that job's workload. A consent change for an existing name updates **only** `swarmos.workloads`. The name and the payout address stay the same.
+
+**How resolution drives eligibility and payout.** `resolve()` reads the records and returns an eligibility verdict. A device is eligible for a job only if it has an integer price, has a payout address, and advertises the job's workload. Failures return an ineligible identity with a reason and never throw into the scheduler. The same check runs at selection (before an invitation is sent) and again on accept (with the cache bypassed). The recipient and price are taken at the device's first accepted unit and recorded with the payment. Later record changes or reconnects do not redirect it.
 
 **Key-ownership proof and re-claim.** Before a name is issued, the device signs a BIP-340 Schnorr message over a single-use nonce, the room or provider, and its payout address. The server checks that the proof key maps to that address. A claimed name must resolve to the proven address. A returning device re-claims its name with a fresh proof and no new mint. Verified on the public deployment (see Live evidence).
 
@@ -92,6 +115,7 @@ npx tsx scripts/resolve.ts <name>.swarmos.eth      # prints live records and eli
 - Orchestrator endpoint record: https://sepolia.etherscan.io/tx/0x74c9a56aec9efc530173b1d16df795e80e7cc57b4eecb05adfc25cf6b22d4f5a
 - Device subname issuance (public run): https://sepolia.etherscan.io/tx/0x0744256e01b2791be959bb8a9ce9a7819ef05e1b894b45d0c1219d2eefd313da and https://sepolia.etherscan.io/tx/0x62db4b380b60be1e690780de32720309561574e1123ae5e13fa48ffd45e40733
 - Device subname issuance (proof run): https://sepolia.etherscan.io/tx/0xe12316a818f12abb7dee49e9ba5c67e9758d77fe29bf560c4c96d2ba6883ada3
+- `swarmos.workloads` consent update, V3 (name and payout unchanged): https://sepolia.etherscan.io/tx/0x40ee7db30aa80b314f92d07bda84fd38217b39a33cdf25d72364d464bb0890db
 
 **ENS limitations.** The coordinator is the centralized issuer, and it pays issuance gas. A key proof shows control of a key, not who operates the device. The scoped grant is resolver-wide per key. The `setAddress` rejection is an `eth_call` simulation, not a broadcast. Fresh names can briefly read without records, so the server retries resolution. A late-joining device's snapshot can be a stale read (REPORT.md P11, accepted trade-off).
 
@@ -125,20 +149,23 @@ The Tachi explorer documents transaction pages, not address pages, so the links 
 - Key-proof run payouts: https://signet.tachibtcscan.com/tx/8b30e7894a5536becfa873043b788bcbaee1f7b8e283e707634a60d8a877593b, https://signet.tachibtcscan.com/tx/f8edbedd15114079b8b7d068ad82b8d7381c3e4fdd5001451a7b0d30a879fa8b, https://signet.tachibtcscan.com/tx/808c0ebee4985d38aefeb572fbf39a9a2360e6eb385dec9907d6c745d3293e7b, and https://signet.tachibtcscan.com/tx/1c67a9b5c6f8eb5fe9789308c1602dabf0bd5fe2205af01c34b2c1716eda7e9a
 - Worker-failure run payouts: https://signet.tachibtcscan.com/tx/841598436499fb89d1d6f42ffcf5ae4a45c17cd640d64032b2e2c23770448460 (dropped worker) and https://signet.tachibtcscan.com/tx/f048bb15c4408506c5393f48cde978cd58a41a794756aeac9edbcfc5f45a23bc (survivor)
 - Milestone D payouts: https://signet.tachibtcscan.com/tx/361c80c9ac373abf137a786f40989338354c378e1e8d0d002069d7bd03c45b83 and https://signet.tachibtcscan.com/tx/cc1bf4773ddddf5d3f58721ec105a93b2a7a69a09171c679f2169d44154eb78f
+- V3 image-filter run (local server): payouts https://signet.tachibtcscan.com/tx/c5130ee699c8758fc96c6048c84686091c03f76a3587d8e3a4218be02de7d7ba and https://signet.tachibtcscan.com/tx/de47b725f1a728eb25afbacdc2b23354900441f20781304115afeac0e208962f; refund (separate transfer) https://signet.tachibtcscan.com/tx/6b9b20208cf1353bf2d73d537eceb1e5dde594c205275331ad3bbcd86598d12c
+- V3 matmul-v1 run (local server): payouts https://signet.tachibtcscan.com/tx/ec3a2f5c5123be06d82f56229f09d523a5e9bf2f5b522dda59928b9d185c6dad and https://signet.tachibtcscan.com/tx/395f8e416d7e65d20c3e5a160f1ae462272d4ac0a481e37a1e04791381be3aaf
+- V3 montecarlo-pi-v1 run (local server): payouts https://signet.tachibtcscan.com/tx/a48b594008fc79acad5d7379168cec13925a40472b1c544b042b4dc819fbecab and https://signet.tachibtcscan.com/tx/fa0c7ec2029f308e80125a14e8fe7127eabe01889a39c7d915e462ddd1d0b132
 
 **Reverted transaction (for the record):** a real duplicate payout reverted on-chain with `receipt used` (status 0): https://signet.tachibtcscan.com/tx/fd8331bf0aa1f1385c87a1d851cbc86835df51df73f2a53d7766b9f7fe5c7d47
 
-**Contract rules.** `openJob` pulls the budget into escrow. `payout` is coordinator-only, requires a fresh `receiptId`, enforces `spent + amount <= budget`, and rejects a zero recipient or amount. `finalizeJob` refunds the remainder to the funder. Cost is measured per job at about 185 + 110 x N sats for N payouts (openJob 135, payout 110, finalize 50). Gas is paid in sats from VTXOs. Faucet BTC was boarded as VTXOs.
+**Contract rules.** `openJob` pulls the budget into escrow. `payout` is coordinator-only, requires a fresh `receiptId`, enforces `spent + amount <= budget`, and rejects a zero recipient or amount. `finalizeJob` refunds the remainder to the funder. Cost is measured per job at about 185 + 110 x N sats for N payouts (openJob 135, payout 110, finalize 50). Gas is paid in sats from VTXOs. Faucet BTC was boarded as VTXOs. The contract is unchanged in V3: payouts are per (job, worker) across all workloads.
 
 **What the agent does on its own.** Within the budget and the limits above, the agent:
-- discovers the devices that are available and filters them deterministically;
+- discovers the devices that are available and filters them deterministically, per workload;
 - plans the job (one LLM call, validated) and chooses the split across those devices;
 - invites only selected devices, and joins only the ones that accept;
 - replans when the device set changes meaningfully (debounced and capped; it never changes the spec, budget, or recipients);
-- spot-checks every tile (probabilistic, not proof of computation) and accepts or rejects it;
+- verifies every unit (sampled or probabilistic, not proof of computation) and accepts or rejects it;
 - opens escrow, initiates each payout to the ENS-snapshotted recipient, and finalizes the job for the refund.
 
-**What is off-chain.** The coordinator, the provider registry and presence, the invitation flow, all compute (Mandelbrot tiles in browsers), the spot-checks, the identity records on ENS Sepolia, the Gemini planner call, and the settlement journal are off-chain. On Tachi, only escrow, payouts and the refund happen.
+**What is off-chain.** The coordinator, the provider registry and presence, the invitation flow, all compute (browser Web Workers), the spot-checks, the uploads, the identity records on ENS Sepolia, the Gemini planner call, the telemetry, and the settlement journal are off-chain. On Tachi, only escrow, payouts and the refund happen.
 
 **Key custody.**
 - Coordinator Tachi key: server-side environment variable only (`TACHI_COORDINATOR_PRIVATE_KEY`). It signs payouts.
@@ -151,26 +178,51 @@ The Tachi explorer documents transaction pages, not address pages, so the links 
 - An escrow capacity guard fails a job before compute if the allowance or balance, minus in-flight escrow, cannot cover it. Capacity is shown in `/api/infra`.
 - Public per-job budget cap: 5 tSWARM. The protocol maximum is 25.
 - Job limits: 5 jobs per 10 minutes per room and 30 per hour globally. Name issuance: 8 per room and 60 per hour globally.
-- Recruitment: one recruitment per job, at most 2 rounds, at most 8 invitations per round. Each provider holds one pending invitation and is invited at most 6 times per minute.
+- Recruitment: one recruitment per job, at most 2 rounds, at most 8 invitations per round. Each provider holds one pending invitation and is invited at most 6 times per minute. A recruit job waits up to 60 seconds for an eligible device when none is found at creation (commit `edb118f`); escrow opens only after recruitment.
+- Uploads: held in server memory only, for 30 minutes, at most 2 per room, at most 4 MiB each.
 - Acceptance pays nothing. One payout per (job, worker), enforced by a unique `receiptId` on-chain and by the journal before each send.
 
 **Trusted services.** The coordinator operator, Railway (hosting), the Gemini API (planner), public RPCs (Sepolia `ethereum-sepolia-rpc.publicnode.com`, Signet `rpc-signet.tachibtc.com`), and `mempool.space` (signet API, used only by the board script).
 
 **Tachi limitations.** Testnet only. The contract is a generic escrow and payout contract and does not use Bitcoin-native features. The coordinator can pay any address within the budget. Failed transactions still cost gas and nonce. A paid receipt that was journaled as failed is handled by recovery (REPORT.md P8, fixed; unit-tested, not exercised on-chain).
 
+## Performance (measured locally)
+
+These are the numbers recorded in the evidence. They are local, on one machine, with headless browsers. The public numbers are listed separately.
+
+| Measurement | Condition | Result | Source |
+|---|---|---|---|
+| Task-packet limiter fix (own bucket) | Local, 1024², 64 tiles | 1 browser median 881 ms; 2 browsers 575 ms; 3 browsers 689 ms. The variance is larger than the difference | EVIDENCE.md, "V3 integration" |
+| Pipelining (persistent pool, bounded prefetch) | Local, 150 ms RTT proxy, 64 tiles | 1 browser 11.3 s → ~3.0 s; 2 browsers ~5.9 s → ~1.8 s; 3 browsers ~4.2 s → ~1.4 s. One 7.4 s outlier, not diagnosed | EVIDENCE.md, "Pipelining merged"; DECISIONS.md #14 |
+| Public wall time, before V3 | Public, 64 tiles at 512² | 27 to 83 seconds across runs (network- and host-bound; tile cycle about 1.2 to 1.4 s) | EVIDENCE.md, "AirDrop-style recruitment — public" |
+
+**Plainly:** distributed runs are not clearly faster than a single browser on the local machine. In the limiter row the variance exceeds the difference between 1, 2 and 3 browsers. The pipelining row shows lower times against a 150 ms latency proxy, with one unexplained 7.4 s outlier. It is a proxy, not a public measurement.
+
+**Root cause of the slow early public runs.** The per-socket rate limiter silently dropped `task:completed` on fast tiles. Each dropped completion waited the 30-second assignment timeout. Task packets now have their own bucket (1500 tokens, refilled at 600 per second), measured by the v3-b workstream.
+
+**Recruitment timing.** An early public run hit tile timeouts because a just-recruited device was dispatched before its UI listened. The server now waits up to 5 seconds for a readiness signal before dispatch (fixed in `77ae2af`).
+
 ## Live evidence
 
 Full, dated records are in [docs/EVIDENCE.md](docs/EVIDENCE.md). The public deployment's exact build is reported by `GET /api/version` on the live URL.
 
-**Scale, stated plainly.** Evidence runs used two headless browsers on one machine, driven by the e2e harness, plus public runs driven by headless browsers. A physical multi-device run has not been recorded.
+**Scale, stated plainly.** V3 evidence was recorded on a local server with live ENS (Sepolia), Tachi Signet and Gemini, using headless browsers on one machine (up to three for pipelining). The public deployment runs a V2 revision until V3 is deployed. A physical multi-device run has not been recorded for V3.
 
 | Area | Status | Evidence |
 |---|---|---|
-| **AirDrop-style recruitment, public deployment** | **Live-verified.** Two fresh browsers opened the public site (no QR, no room link), opted in, the owner submitted a task, Gemini planned and invited both, both accepted. Discovered 2, selected 2, invited 2, accepted 2, recruited 2. 64/64 tiles, identical image, no tile timeouts | EVIDENCE.md "AirDrop-style recruitment — LIVE VERIFIED on the PUBLIC deployment" |
-| Recruitment payouts (public) | **Live-verified:** 0.01818624 tSWARM and 0.01327104 tSWARM, receipts status 1, balances match | Transaction links above |
+| <!-- PUBLIC V3 RUN: architect fills after deploy --> | | |
+| **V3 image-filter-v1, full flow (local)** | **Verified locally, live ENS, Tachi and Gemini.** Owner uploaded a 320×240 image with consent. Gemini chose blur (r=2). Two devices whose ENS records advertise `image-filter-v1` were recruited. 20/20 tiles, output byte-identical to the reference. Paid 0.00015360 tSWARM in total, refund 4.9998464 tSWARM as a separate transfer (escrow 5) | EVIDENCE.md, "V3 integration" |
+| **V3 matmul-v1 (local)** | **Verified locally, live and paid.** 96×96 · 96×96, 4 of 4 units, result identical to the reference. Two payouts with receipt status 1 | EVIDENCE.md, "V3 integration" |
+| **V3 montecarlo-pi-v1 (local)** | **Verified locally, live and paid.** 3,000,000 samples in 6 batches, π ≈ 3.14233 ± 0.00095, hit count identical to the reference. Two payouts with receipt status 1 | EVIDENCE.md, "V3 integration" |
+| **V3 consent change (local)** | **Verified.** Consenting to image filtering updated only `swarmos.workloads`; the same name and payout address were kept. The job then completed and paid | EVIDENCE.md, "Returning identity + consent change" |
+| **V3 regressions (local)** | Recruited Mandelbrot 64/64 identical; QR room flow 64/64 identical; pipelined recruited Mandelbrot 64/64 identical; pipelined image-filter 20/20 identical | EVIDENCE.md, "V3 integration" |
+| **Recruit wait (local, `edb118f`)** | **Verified locally.** The provider was invited and recruited (1 of 1). Edge detection 48/48, escrow 10 tSWARM, payout 0.0009 confirmed, refund 9.999 tSWARM as a separate transfer, shown in the job summary | EVIDENCE.md, "V3 integration" |
+| **Tests and security (V3)** | `npm test` 301 pass; typecheck clean. Adversarial 121 PASS / 0 FAIL / 6 INFO; payments 12/0; recruit 26/0 | EVIDENCE.md, "V3 integration" |
+| **AirDrop-style recruitment, public deployment (V2)** | **Live-verified.** Two fresh browsers opened the public site (no QR, no room link), opted in, the owner submitted a task, Gemini planned and invited both, both accepted. Discovered 2, selected 2, invited 2, accepted 2, recruited 2. 64/64 tiles, identical image, no tile timeouts | EVIDENCE.md "AirDrop-style recruitment — LIVE VERIFIED on the PUBLIC deployment" |
+| Recruitment payouts (public, V2) | **Live-verified:** 0.01818624 tSWARM and 0.01327104 tSWARM, receipts status 1, balances match | Transaction links above |
 | Recruitment, local branch run | **Verified locally** with the same flow, Gemini planner and live ENS and Tachi; 64/64 tiles | EVIDENCE.md "AirDrop-style recruitment with Gemini planner" |
-| Public deployment with ENS and Tachi enabled | **Live-verified.** `/api/infra` shows ENS and settlement enabled and the Gemini planner | EVIDENCE.md "Public deployment with ENS + Tachi" |
-| Key-ownership proof and returning-worker ENS re-claim (public) | **Live-verified.** Two consecutive paid runs: names re-claimed with fresh proofs, one new subname after a valid proof, 16/16 and 64/64 tiles, identical images | EVIDENCE.md "Key-ownership proof + returning-worker ENS re-claim" |
+| Public deployment with ENS and Tachi enabled | **Live-verified** (V2). `/api/infra` shows ENS and settlement enabled and the Gemini planner | EVIDENCE.md "Public deployment with ENS + Tachi" |
+| Key-ownership proof and returning-worker ENS re-claim (public, V2) | **Live-verified.** Two consecutive paid runs: names re-claimed with fresh proofs, one new subname after a valid proof, 16/16 and 64/64 tiles, identical images | EVIDENCE.md "Key-ownership proof + returning-worker ENS re-claim" |
 | Public paid run, QR path (2 headless browsers, 512²) | **Live-verified:** 64/64 tiles, identical image, two ENS-issued subnames, two Tachi payouts with status 1 | EVIDENCE.md "Public deployment with ENS + Tachi" |
 | Worker failure recovery (`--drop-one`) | **Live-verified.** One browser killed mid-job; the job completed with an identical image and 2 tiles were reassigned. The kill landed after about 1 to 2 s, so reassignment is shown on 2 tiles only | EVIDENCE.md "Worker failure recovery" |
 | Milestone D (local server, 2 fresh browsers) | **Live-verified:** ENS-issued subnames with each browser's own payout address, Gemini plan, 64/64 verified tiles, two Tachi payouts checked against receipts and balances | EVIDENCE.md "Milestone D" |
@@ -179,25 +231,23 @@ Full, dated records are in [docs/EVIDENCE.md](docs/EVIDENCE.md). The public depl
 | Tachi Signet: boarding, deploys, smoke (escrow, payout, refund, on-chain duplicate revert) | **Live-verified** | EVIDENCE.md "Tachi (Bitcoin Signet)"; deployments/tachi-signet*.json |
 | Runtime planner (Gemini) | **Live-verified:** one live call, `planner: llm`; injection text did not change the budget | EVIDENCE.md "Runtime planner (live)" |
 | Compute loop, two headless browser contexts (local) | **Verified:** 64/64 tiles, 1024x1024 image byte-identical to reference | EVIDENCE.md "Milestone A" |
-| Security suite | **121 PASS, 0 FAIL, 6 INFO** | tests/security/REPORT.md |
+| Security suite | **121 PASS, 0 FAIL, 6 INFO** (V2 run and V3 integration run) | tests/security/REPORT.md |
 | Recruitment security (R-1, R-2 fixed; R-3 to R-6 informational) | **26/26 live protocol checks; 23 unit tests** | tests/security/REPORT.md "Recruitment"; SECURITY.md |
 | Payments and ENS boundary (P1 to P11) | **P1 to P10 fixed (P8 to P10 unit-tested; not exercised on-chain). P11 accepted trade-off** | tests/security/REPORT.md; SECURITY.md |
-| Physical multi-device run | **Pending.** Not yet run on real phones | EVIDENCE.md |
+| Physical-device test | **Human-reported on V2, not independently verified.** The owner reported a passing run; no device models or transaction hashes were recorded. No physical V3 run is recorded | EVIDENCE.md "Physical-device test" |
 | Demo video | **Not recorded.** `docs/DEMO_SCRIPT.md` is a script only | docs/DEMO_SCRIPT.md |
-
-**Recruitment timing.** Public wall time for 64 tiles at 512² was 27 to 83 seconds across runs. Locally it was 2 to 4 seconds. The public number is bound by network and host, with a tile cycle of about 1.2 to 1.4 seconds. An early public run hit tile timeouts because a just-recruited device was dispatched before its UI listened. The server now waits up to 5 seconds for a readiness signal before dispatch (fixed in 77ae2af).
 
 ## Repository layout
 
 | Path | Purpose |
 |---|---|
-| `packages/shared` | Wire protocol, zod schemas, `LIMITS`, supported workloads (architect-owned) |
-| `packages/compute` | Deterministic `mandelbrot-v1` kernel, tile partition, spot-check, palettes |
-| `packages/ens` | ENS resolution, eligibility, and issuance adapter; scripts in `packages/ens/scripts` |
+| `packages/shared` | Wire protocol, zod schemas, `LIMITS`, supported workloads and V3 workload contract (architect-owned) |
+| `packages/compute` | Deterministic kernels: `mandelbrot-v1`, `image-filter-v1`, `matmul-v1`, `montecarlo-pi-v1`; tile partition, spot-check, palettes |
+| `packages/ens` | ENS resolution, per-workload eligibility, and issuance adapter; scripts in `packages/ens/scripts` |
 | `packages/tachi` | Tachi SDK adapter, settlement client; scripts in `packages/tachi/scripts` |
 | `contracts/` | `SwarmToken.sol` (tSWARM test ERC-20), `SwarmSettlement.sol` (escrow, payouts) |
-| `apps/server` | Express + Socket.IO coordinator: registry, recruiter, scheduler, planner, identity, settlement |
-| `apps/web` | Vite + React owner and provider UI, Web Worker runtime |
+| `apps/server` | Express + Socket.IO coordinator: registry, recruiter, scheduler, planner, identity, uploads, settlement |
+| `apps/web` | Vite + React owner and provider UI, Web Worker runtime, workload consent |
 | `deployments/` | Deployment manifests: `ens-sepolia.json`, `ens-permission-demo.json`, `tachi-signet.json`, `tachi-signet-smoke.json` |
 | `tests/security` | Adversarial suite (`adversarial.mjs`), payments suite (`payments.mjs`), recruitment suite (`recruit.mjs`), `REPORT.md` |
 | `tests/e2e` | Multi-browser end-to-end loop (`loop.mjs`, with `--recruit`, `--drop-one` and `--require-payments`) |
@@ -241,17 +291,18 @@ Copy `.env.example` to `.env` and fill in test keys only. Every variable the ser
 The full list is in [SECURITY.md](SECURITY.md). The most important points:
 
 - **Not a native AirDrop integration.** No Apple AirDrop, no Bluetooth or proximity detection, no OS notifications. Only opted-in devices with the website open can be invited.
-- The coordinator is centralized. It schedules work, spot-checks tiles, holds the settlement key, and issues the ENS subnames.
-- Spot-checks (24 pixels per tile) are probabilistic and are **not** proof of computation.
+- **Image data is visible to participating devices.** A device that runs `image-filter-v1` receives the pixels of its tile plus a halo of the owner's image while the job runs. The owner must tick consent, and each device must have consented to the workload.
+- **Matmul and image checks are sampled.** Up to 24 entries or pixels per unit are recomputed, so a wrong result that touches few entries can pass. Monte Carlo batches above 2M samples are recomputed only with probability 2M / batch size.
+- **The coordinator remains centralized.** It schedules work, spot-checks results, holds the settlement key, uploads are kept in its memory, and it issues the ENS subnames.
+- The spot-checks are probabilistic and are **not** proof of computation. For mandelbrot-v1 the check is 24 sampled pixels per tile.
 - A key-ownership proof shows control of a key, not who operates the device.
-- Self-reported benchmark numbers influence which devices are selected and the planned share, but never the price or the payout (REPORT.md R-3). An ENS-eligible device can claim a high benchmark to win selection and then stall; its tiles time out and are reassigned.
-- A recruited device has no explicit "leave job" action. It can stop sharing or disconnect, and the job then stays running until it is cancelled (REPORT.md R-5).
-- The provider directory is visible to every owner. It shows only labels, ENS names, payout address, status and benchmark, not IP addresses or session data (REPORT.md R-6).
-- Public wall time is network- and host-bound: 27 to 83 seconds for 64 tiles, against 2 to 4 seconds locally.
+- Self-reported device compute times are shown as self-reported. They do not set the price or the payout. Self-reported benchmark numbers influence which devices are selected and the planned share (REPORT.md R-3).
+- **Leave job** is implemented (`worker:leave`), with unit tests. No live run of it is recorded in EVIDENCE.md.
+- Uploads live only in server memory, so a restart drops them. Running jobs are also lost on restart.
+- Evidence for V3 is local (one machine, headless browsers). The public deployment runs V2 until V3 is deployed. No physical V3 run is recorded.
+- Locally, distributed runs are not clearly faster than one browser. The public wall time is network- and host-bound: 27 to 83 seconds for 64 tiles, against seconds locally.
 - The device's test wallet key is stored in browser `localStorage`. Test assets only.
 - The ENS scoped permission is resolver-wide per key, not per subname.
-- Running jobs are lost on restart.
-- Evidence is two headless browsers plus public runs, not a physical multi-device deployment. No demo video has been recorded.
 - Testnet only (Tachi Signet, ENS Sepolia). No audit.
 
 ## License

@@ -77,7 +77,7 @@ async function mkOwner() {
     if (!o.spec) return false;
     const { width: W, height: H } = o.spec; const a = new Uint16Array(W * H);
     for (const t of o.accepted) {
-      const b = t.iterations; const c = new Uint16Array(b instanceof ArrayBuffer ? b : b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+      const b = t.result; const c = new Uint16Array(b instanceof ArrayBuffer ? b : b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
       for (let j = 0; j < t.rect.h; j++) a.set(c.subarray(j * t.rect.w, (j + 1) * t.rect.w), (t.rect.y + j) * W + t.rect.x);
     }
     const exp = renderTile(o.spec, { x: 0, y: 0, w: W, h: H });
@@ -183,7 +183,7 @@ async function t2() {
   for (const p of [null, 'x', { sharing: 'yes' }, [], { sharing: 1 }]) { const r = await ackP(w.s, 'worker:availability', p); check(G, `worker:availability rejected: ${JSON.stringify(p)}`, r.ok === false, JSON.stringify(r)); }
   // extra fields: zod strips unknown keys (not rejected) - verify they have no effect
   const o3 = await mkOwner();
-  const r = await ackP(o3.s, 'job:create', { ...JOB, budget: 1, maxBudget: 1e9, workload: 'evil-v1', code: 'process.exit(1)', constructor: { prototype: { x: 1 } } });
+  const r = await ackP(o3.s, 'job:create', { ...JOB, budget: 1, recruit: false /* no providers here: skip the bounded recruit wait; this checks key stripping */, maxBudget: 1e9, workload: 'evil-v1', code: 'process.exit(1)', constructor: { prototype: { x: 1 } } });
   const specWorkload = (await until(() => o3.spec, 2000)) ? o3.spec.workload : null;
   info(G, 'job:create with extra fields (workload/code/maxBudget/constructor)', `ack=${JSON.stringify(r)} (unknown keys are stripped by zod, not rejected); plan workload=${specWorkload}`);
   check(G, 'extra fields have no effect (workload stays mandelbrot-v1)', specWorkload === 'mandelbrot-v1', `workload=${specWorkload}`);
