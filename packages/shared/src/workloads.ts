@@ -152,6 +152,7 @@ export interface JobPhaseTimings {
   ensVerifyMs?: number;   // total time spent in live ENS resolution for this job
   escrowMs?: number;      // escrow tx submit → receipt
   computeMs?: number;     // first assignment → last accepted unit
+  verifyMs?: number;      // total coordinator time verifying results (spot-check), summed over units
   settleMs?: number;      // payouts + finalize, submit → receipts
   totalMs?: number;       // job:create → completed
 }

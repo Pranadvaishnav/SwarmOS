@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { Server, type Socket } from 'socket.io';
 import {
   EV, JobCreateSchema, RoomJoinSchema, TaskCompletedSchema, TaskProgressSchema,
-  WorkerAvailabilitySchema, WorkerRegisterSchema, ProviderSetSchema, RecruitRespondSchema,
+  WorkerAvailabilitySchema, WorkerLeaveSchema, WorkerRegisterSchema, ProviderSetSchema, RecruitRespondSchema,
 } from '@swarmos/shared';
 import { randomBytes } from 'node:crypto';
 import { RoomManager, type Room, type WorkerRec } from './rooms';
@@ -176,6 +176,14 @@ io.on('connection', (socket) => {
     x.w.holdUntil = undefined; // client is mounted and listening
     orch.log(x.room, 'discover', `${x.w.pub.label} ${p.data.sharing ? 'is now sharing compute' : 'stopped sharing compute'}`);
     orch.syncWorker(x.room, x.w);
+    a({ ok: true });
+  });
+
+  socket.on(EV.workerLeave, (payload: unknown, ack?: Ack) => {
+    const a = ackOf(ack);
+    const x = workerRec(); if (!x) return a({ ok: false, error: 'not a worker in a room' });
+    if (!WorkerLeaveSchema.safeParse(payload ?? {}).success) return a({ ok: false, error: 'invalid payload' });
+    orch.leaveJob(x.room, x.w);
     a({ ok: true });
   });
 

@@ -16,6 +16,8 @@ import type { Journal, JournalEntry } from './journal';
 export interface Deployment {
   network: string; token: `0x${string}`; settlement: `0x${string}`; funder: `0x${string}`; coordinator: `0x${string}`;
 }
+/** Measured outcome of settleJob. Refund = on-chain budget minus on-chain spent, read after finalize (separate transfer from the payouts). */
+export interface SettleOutcome { escrowTx?: string; paid: bigint; failedPayouts: number; unresolved: boolean; finalized: boolean; finalizeTx?: string; refundAmount?: string }
 export interface Payee { workerId: string; ensName: string; recipient: `0x${string}`; pricePerGI: bigint; amount: bigint }
 
 type Emit = (p: PaymentEvent) => void;
@@ -114,11 +116,12 @@ export class SettlementService {
    * Pay every payee once for this job, then finalize (refund remainder).
    * receiptId = jobId:workerId — contract rejects any second payout for it.
    */
-  async settleJob(jobId: string, budget: bigint, payees: Payee[], emit: Emit, log: (kind: 'pay' | 'warn', text: string) => void): Promise<void> {
-    if (!this.client) return;
+  async settleJob(jobId: string, budget: bigint, payees: Payee[], emit: Emit, log: (kind: 'pay' | 'warn', text: string) => void): Promise<SettleOutcome> {
+    const out: SettleOutcome = { paid: 0n, failedPayouts: 0, unresolved: false, finalized: false };
+    if (!this.client) return out;
     let openErr: unknown = null;
     try {
-      await this.openJob(jobId, budget); // confirmation is logged once, by the orchestrator that started the escrow
+      out.escrowTx = (await this.openJob(jobId, budget)).txHash; // confirmation is logged once, by the orchestrator that started the escrow
     } catch (e) { openErr = e; }
 
     let unresolved = false;
@@ -128,7 +131,7 @@ export class SettlementService {
         recipient: p.recipient, amount: p.amount.toString(), state: 'pending', network: 'tachi-signet',
       };
       if (openErr) {
-        emit({ ...ev, state: 'failed', error: 'job escrow failed: ' + safeErr(openErr) });
+        emit({ ...ev, state: 'failed', error: 'job escrow failed: ' + safeErr(openErr) }); out.failedPayouts++;
         continue;
       }
       const receiptId = `${jobId}:${p.workerId}`;
@@ -140,7 +143,7 @@ export class SettlementService {
       try {
         const r = await this.client.payout({ jobId, receiptId: `${jobId}:${p.workerId}`, recipient: p.recipient, amount: p.amount });
         this.journal?.append({ ...jr, state: 'confirmed', txHash: r.txHash });
-        emit({ ...ev, state: 'confirmed', txHash: r.txHash, explorerUrl: r.explorerUrl });
+        emit({ ...ev, state: 'confirmed', txHash: r.txHash, explorerUrl: r.explorerUrl }); out.paid += p.amount;
         log('pay', `payout to ${p.ensName} confirmed (receipt verified)`);
       } catch (e) {
         const err = e as SettlementError;
@@ -149,17 +152,17 @@ export class SettlementService {
           const used = await this.receiptUsedSafe(receiptId);
           if (used === true) {
             this.journal?.append({ ...jr, state: 'confirmed', txHash: err.txHash, note: 'confirmed via receiptUsed after confirmation timeout' });
-            emit({ ...ev, state: 'confirmed', txHash: err.txHash, explorerUrl: err.txHash ? explorerTx(err.txHash) : undefined });
+            emit({ ...ev, state: 'confirmed', txHash: err.txHash, explorerUrl: err.txHash ? explorerTx(err.txHash) : undefined }); out.paid += p.amount;
             log('pay', `payout to ${p.ensName} confirmed on-chain (receiptUsed) after a confirmation timeout`);
           } else {
-            unresolved = true;
+            unresolved = true; out.unresolved = true;
             this.journal?.append({ ...jr, state: 'unknown', txHash: err.txHash, note: 'confirmation timeout; outcome unknown' });
             emit({ ...ev, state: 'pending', txHash: err.txHash, error: 'confirmation timed out; outcome unknown, reconciling against the on-chain receipt' });
             log('warn', `payout to ${p.ensName}: confirmation timed out; outcome unknown, will reconcile via receiptUsed`);
           }
         } else {
           this.journal?.append({ ...jr, state: 'failed', txHash: err.txHash, note: safeErr(err, 200) });
-          emit({ ...ev, state: 'failed', error: `${err.kind ?? 'error'}: ${safeErr(err)}`, txHash: err.txHash });
+          emit({ ...ev, state: 'failed', error: `${err.kind ?? 'error'}: ${safeErr(err)}`, txHash: err.txHash }); out.failedPayouts++;
           log('warn', `payout to ${p.ensName} failed: ${safeErr(err)}`);
         }
       } finally { this.inflight.delete(receiptId); }
@@ -168,9 +171,12 @@ export class SettlementService {
     else if (!openErr) {
       try {
         const f = await this.client.finalizeJob(jobId);
+        out.finalized = true; out.finalizeTx = f.txHash;
         log('pay', `job finalized on Tachi; unused budget refunded (${f.txHash.slice(0, 10)}…)`);
+        try { const j = await this.client.getJob(jobId); out.refundAmount = (j.budget - j.spent).toString(); } catch { /* refund amount unread: leave it absent */ }
       } catch (e) { log('warn', `finalize failed: ${safeErr(e)}`); }
     }
+    return out;
   }
 
   /**

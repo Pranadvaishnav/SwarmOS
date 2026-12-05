@@ -3,6 +3,7 @@
  * Owned by the principal architect. Change only with a DECISIONS.md entry.
  */
 import { z } from 'zod';
+import type { DeviceContribution, JobPhaseTimings, SettlementSummary } from './workloads';
 
 export const WORKLOAD_MANDELBROT_V1 = 'mandelbrot-v1' as const;
 export const SUPPORTED_WORKLOADS = [WORKLOAD_MANDELBROT_V1] as const;
@@ -121,12 +122,18 @@ export interface JobPublic {
   metrics?: JobMetrics;
   /** Present when the agent recruited discoverable devices for this job (DECISIONS #13). */
   recruitment?: RecruitmentSummary;
+  /** Measured settlement facts (escrow, payouts, separate refund). Absent when settlement is offline. */
+  settlement?: SettlementSummary;
 }
 
 export interface JobMetrics {
   wallMs: number;
   computeMsTotal: number;
   perWorker: Record<string, { tiles: number; computeMs: number }>;
+  /** Coordinator-measured phase durations; a phase is absent when it was not measured. */
+  phases?: JobPhaseTimings;
+  /** Per-device accepted work + SELF-REPORTED compute time. */
+  contributions?: DeviceContribution[];
 }
 
 /* ───────────── Client → Server payloads (validated with zod) ───────────── */
@@ -169,6 +176,7 @@ export const workerProofMessage = (roomId: string, nonce: string, payoutAddress:
   `SwarmOS worker key proof v1\nroom:${roomId}\nnonce:${nonce}\npayout:${payoutAddress.toLowerCase()}`;
 
 export const WorkerAvailabilitySchema = z.object({ sharing: z.boolean() });
+export const WorkerLeaveSchema = z.object({ reason: z.string().max(80).optional() }).strict();
 
 export const JobCreateSchema = z.object({
   prompt: z.string().min(1).max(LIMITS.maxPromptChars),
@@ -310,6 +318,7 @@ export const EV = {
   taskAccepted: 'task:accepted',
   taskProgress: 'task:progress',
   taskCompleted: 'task:completed',
+  workerLeave: 'worker:leave',           // WorkerLeaveSchema; ack {ok}: stop, revoke in-flight units, release a recruit
   providerHello: 'provider:hello',       // ack {ok, providerId, nonce}
   providerSet: 'provider:set',           // ProviderSetSchema; ack {ok, provider}
   recruitRespond: 'recruit:respond',     // RecruitRespondSchema; ack {ok, state}

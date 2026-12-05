@@ -15,6 +15,7 @@ import { verifyKeyProof } from '@swarmos/tachi';
 import { JobLimiter, IssueLimiter, type JobLimitOpts } from './jobLimits';
 import { safeErr } from './errors';
 import { ProviderRegistry, Recruiter, type Provider, type RecruitOpts } from './recruitment';
+import { JobTelemetry } from './telemetry';
 
 /** Where identity progress is reported: a room (workers) or a provider socket (no room). */
 export interface IdCtx { key: string; log: (kind: Parameters<RoomManager['log']>[1], text: string) => void; push: () => void; sync: () => void }
@@ -343,7 +344,7 @@ export class Orchestrator {
       if (!p || p.socketId !== inv.socketId || p.invitationId !== id) { this.recruiter.cancel(id, 'provider no longer available'); continue; }
       let verdict: string | null = null; let fresh = p.rec.pub.identity;
       if (this.identity?.enabled) {
-        const live = (n: string) => this.identity!.resolve(n, true).catch((e) => failedIdentity(n, 'resolution error: ' + safeErr(e), 'sepolia', Date.now()));
+        const live = (n: string) => job.tel!.timed('ensVerify', () => this.identity!.resolve(n, true)).catch((e) => failedIdentity(n, 'resolution error: ' + safeErr(e), 'sepolia', Date.now()));
         let r = name ? await live(name) : null;
         // This name resolved eligible at discovery moments ago; an ineligible read now is usually a lagging
         // load-balanced RPC node (fresh subname). Re-read live ENS a few times; never overrides a payout mismatch.
@@ -376,21 +377,38 @@ export class Orchestrator {
 
   /** After the job (settled / cancelled / failed): recruited devices leave the room and return to the registry. */
   releaseRecruits(room: Room, reason: string) {
-    for (const w of [...room.workers.values()]) {
-      if (!w.providerId) continue;
-      const p = this.registry.get(w.providerId);
-      const jobId = room.job?.pub.jobId ?? '';
-      this.rooms.dropWorker(room, w.pub.workerId);
-      room.sessions.delete(w.sessionToken); // acceptance authorizes this job only: the old session token must not re-enter the room
-      this.toAll(room, EV.workerLeft, { workerId: w.pub.workerId });
-      w.providerId = undefined;
-      if (p && p.socketId === w.socketId) {
-        const s = this.sockOp(p.socketId);
-        if (s) { s.leave(room.id); if (s.data) { s.data.roomId = undefined; s.data.role = undefined; s.data.workerId = undefined; } }
-        this.io.to(p.socketId).emit(EV.recruitReleased, { roomId: room.id, jobId, reason });
-        this.registry.setIdle(p);
-        this.providerPush(p);
-      }
+    for (const w of [...room.workers.values()]) if (w.providerId) this.releaseOne(room, w, reason);
+  }
+  private releaseOne(room: Room, w: WorkerRec, reason: string) {
+    const p = this.registry.get(w.providerId!);
+    const jobId = room.job?.pub.jobId ?? '';
+    this.rooms.dropWorker(room, w.pub.workerId);
+    room.sessions.delete(w.sessionToken); // acceptance authorizes this job only: the old session token must not re-enter the room
+    this.toAll(room, EV.workerLeft, { workerId: w.pub.workerId });
+    w.providerId = undefined;
+    if (p && p.socketId === w.socketId) {
+      const s = this.sockOp(p.socketId);
+      if (s) { s.leave(room.id); if (s.data) { s.data.roomId = undefined; s.data.role = undefined; s.data.workerId = undefined; } }
+      this.io.to(p.socketId).emit(EV.recruitReleased, { roomId: room.id, jobId, reason });
+      this.registry.setIdle(p);
+      this.providerPush(p);
+    }
+  }
+
+  /**
+   * worker:leave. The device stops: in-flight units are revoked and re-queued through the normal revoke path; units already
+   * verified stay counted and are paid at settlement (payee snapshot is kept); nothing in flight is paid.
+   * A recruited provider is released back to available; a room (QR) worker stays in the room, not sharing.
+   */
+  leaveJob(room: Room, w: WorkerRec) {
+    w.pub.sharing = false; w.holdUntil = undefined;
+    this.log(room, 'discover', `${w.pub.label} left the job`);
+    this.syncWorker(room, w); // sched.upsertWorker(sharing:false) revokes in-flight units, replan hook, pump
+    if (w.providerId) {
+      room.job?.sched?.removeWorker(w.pub.workerId);
+      room.job?.known.delete(w.pub.workerId);
+      this.releaseOne(room, w, 'device left the job');
+      this.pump(room);
     }
   }
 
@@ -446,6 +464,7 @@ export class Orchestrator {
 
   private announceRevoked(room: Room, revoked: Revoked[]) {
     for (const r of revoked) {
+      room.job?.tel?.revoked(r.assignmentId);
       const w = room.workers.get(r.workerId);
       this.log(room, 'warn', `tile ${r.taskId} returned to queue (${r.reason}) from ${w?.pub.label ?? r.workerId}`);
       if (w?.socketId) this.io.to(w.socketId).emit(EV.taskReassigned, { jobId: room.job!.pub.jobId, taskId: r.taskId, assignmentId: r.assignmentId, reason: r.reason });
@@ -473,7 +492,7 @@ export class Orchestrator {
         jobId: job.pub.jobId, taskId: a.taskId, assignmentId: a.assignmentId, spec: job.pub.plan!.spec,
         rect: a.rect, deadline: a.deadline, ownerAgent: this.rooms.state(room).orchestrator,
       };
-      this.io.to(w.socketId).emit(EV.taskAssigned, msg);
+      this.io.to(w.socketId).emit(EV.taskAssigned, msg); job.tel?.assigned(a.assignmentId, a.workerId);
       byWorker.set(a.workerId, [...(byWorker.get(a.workerId) ?? []), a]);
     }
     for (const [wid, list] of byWorker) {
@@ -505,6 +524,7 @@ export class Orchestrator {
   }
 
   private async createJobInner(room: Room, prompt: string, budget: number, budgetUnits: bigint, slot: number, recruit: boolean): Promise<{ ok: true } | { ok: false; error: string }> {
+    const tel = new JobTelemetry(() => this.now());
     const escrowing = !!(this.settlement?.enabled && this.identity?.enabled);
     if (escrowing) {
       const why = await this.settlement!.reserveEscrow(budgetUnits);
@@ -515,7 +535,7 @@ export class Orchestrator {
     const run: JobRun = {
       pub: { jobId, state: 'planning', prompt, plan: null, totalTiles: 0, acceptedTiles: 0, spent: '0', createdAt: Date.now() },
       sched: null, tiles: new Map(), perWorker: {}, budget: budgetUnits, spent: 0n, payees: new Map(),
-      recruited: new Set(), weights: new Map(), known: new Set(), replans: 0, lastReplanAt: 0,
+      recruited: new Set(), weights: new Map(), known: new Set(), replans: 0, lastReplanAt: 0, tel,
     };
     room.job = run;
     this.toAll(room, EV.jobUpdated, run.pub);
@@ -527,7 +547,7 @@ export class Orchestrator {
         const before = w.pub.identity!.eligible;
         const nm = w.pub.identity!.ensName;
         // resolve() must not throw, but a failure here would strand the job in 'planning' with escrow reserved.
-        const id = await this.identity!.resolve(nm, true).catch((e) => failedIdentity(nm, 'resolution error: ' + safeErr(e), 'sepolia', Date.now()));
+        const id = await tel.timed('ensVerify', () => this.identity!.resolve(nm, true)).catch((e) => failedIdentity(nm, 'resolution error: ' + safeErr(e), 'sepolia', Date.now()));
         if (id.eligible && w.provenAddress && id.payoutAddress?.toLowerCase() !== w.provenAddress) { id.eligible = false; id.reason = 'ENS ownership proof failed'; }
         w.pub.identity = id; w.pub.identityStatus = id.eligible ? 'resolved' : 'failed';
         if (before !== id.eligible) this.log(room, 'identity', `${id.ensName} eligibility changed via ENS: ${id.eligible ? 'eligible' : 'excluded — ' + id.reason}`);
@@ -542,7 +562,7 @@ export class Orchestrator {
     const candPub = candidates.map((c) => ({ ...c.rec.pub, sharing: true }));
     if (candidates.length) this.log(room, 'discover', `discovered ${candidates.length} opted-in provider(s): ${candidates.map((c) => c.rec.pub.identity?.ensName ?? c.rec.pub.label).join(', ')}`);
     try {
-      plan = await this.planner.plan({ prompt, budget, workers: [...eligibleWorkers, ...candPub] });
+      plan = await tel.timed('plan', () => this.planner.plan({ prompt, budget, workers: [...eligibleWorkers, ...candPub] }));
     } catch (e) {
       release(); run.pub.state = 'failed'; this.pushJob(room);
       this.log(room, 'warn', `planning failed: ${safeErr(e)}`);
@@ -577,7 +597,7 @@ export class Orchestrator {
       let worst = worstCaseCost(plan.spec, rects, [maxPrice]);
       if (worst > budgetUnits && plan.planner === 'llm' && this.planner.reduceSpec) {
         this.log(room, 'think', `budget insufficient (worst-case ${formatUnits(worst)} > ${formatUnits(budgetUnits)} tSWARM): asking the LLM planner for a cheaper spec (1 call)`);
-        const red = await this.planner.reduceSpec({ prompt, budget, workers: [...eligibleWorkers, ...selected.map((c) => ({ ...c.rec.pub, sharing: true }))] }, plan.spec, formatUnits(worst));
+        const red = await tel.timed('plan', () => this.planner.reduceSpec!({ prompt, budget, workers: [...eligibleWorkers, ...selected.map((c) => ({ ...c.rec.pub, sharing: true }))] }, plan.spec, formatUnits(worst)));
         const redOk = !!red && MandelbrotSpecSchema.safeParse(red).success && red.width * red.height <= LIMITS.maxPixels;
         const r2 = redOk ? partition(red!) : null;
         if (red && r2 && r2.length <= LIMITS.maxTilesPerJob) {
@@ -607,9 +627,10 @@ export class Orchestrator {
     }
     if (this.settlement?.enabled && this.identity?.enabled) {
       this.log(room, 'pay', `escrowing ${formatUnits(budgetUnits)} tSWARM for this job on Tachi Signet…`);
+      tel.start('escrow');
       this.settlement.openJob(jobId, budgetUnits).then(
-        (r) => { release(); this.log(room, 'pay', `escrow confirmed on Tachi (${r.txHash.slice(0, 10)}…)`); },
-        (e) => { release(); this.log(room, 'warn', `escrow failed: ${safeErr(e)}`); },
+        (r) => { tel.end('escrow'); release(); run.pub.settlement = { state: 'escrowed', escrowAmount: budgetUnits.toString(), escrowTx: r.txHash }; this.log(room, 'pay', `escrow confirmed on Tachi (${r.txHash.slice(0, 10)}…)`); },
+        (e) => { tel.end('escrow'); release(); run.pub.settlement = { state: 'failed' }; this.log(room, 'warn', `escrow failed: ${safeErr(e)}`); },
       );
     }
     run.sched = new Scheduler(plan.spec, rects);
@@ -632,7 +653,7 @@ export class Orchestrator {
     const discovered = seen.size; const invited = new Set<string>(); // `seen` = discovered candidates; `invited` = already asked (never asked twice)
     (run as JobRun & { invIds?: string[] }).invIds = [];
     run.pub.recruitment = { discovered, selected: selected.length, invited: 0, accepted: 0, declined: 0, expired: 0, cancelled: 0, recruited: 0, windowEndsAt: null, invitations: [] };
-    run.pub.state = 'recruiting';
+    run.pub.state = 'recruiting'; run.tel!.start('recruit');
     try {
       for (let round = 1; round <= 2; round++) {
         let picks: { p: Provider; weight: number; why: string }[];
@@ -666,6 +687,7 @@ export class Orchestrator {
       this.log(room, 'warn', `recruitment failed: ${safeErr(e)}`);
       return 'recruitment failed';
     } finally {
+      run.tel!.end('recruit');
       this.recruiter.cancelJob(jobId, 'recruitment finished'); // any still-pending invitation is cancelled when the job starts/ends
       if (run.pub.recruitment) this.refreshSummary(room, run);
     }
@@ -688,9 +710,12 @@ export class Orchestrator {
   handleCompletion(room: Room, w: WorkerRec, assignmentId: string, computeMs: number, buf: ArrayBuffer) {
     const job = room.job;
     if (!job?.sched) return this.rejectCompletion(room, w, assignmentId, { ok: false, reason: 'unknown_assignment' });
+    const tel = job.tel; const receivedAt = tel?.clock() ?? 0;
     const res = job.sched.complete(assignmentId, w.pub.workerId, buf);
+    const verifyMs = (tel?.clock() ?? 0) - receivedAt;
     if (!res.ok) return this.rejectCompletion(room, w, assignmentId, res);
     const { task } = res;
+    tel?.accepted({ assignmentId, workerId: w.pub.workerId, ensName: w.pub.identity?.ensName ?? null, selfReportedMs: computeMs, ops: tileCost(job.pub.plan!.spec, task.rect), receivedAt, verifyMs });
     job.tiles.set(task.taskId, { taskId: task.taskId, rect: task.rect, workerId: w.pub.workerId, iterations: buf });
     job.pub.acceptedTiles = job.sched.count('accepted');
     w.pub.tilesCompleted++;
@@ -707,6 +732,7 @@ export class Orchestrator {
         computeMsTotal: Object.values(job.perWorker).reduce((s, x) => s + x.computeMs, 0),
         perWorker: job.perWorker,
       };
+      tel?.completed(); if (tel) { job.pub.metrics.phases = tel.phases(); job.pub.metrics.contributions = tel.contributions(); }
       const settle = !!(this.settlement?.enabled && this.identity?.enabled); // even with no payees: finalize refunds the escrow
       if (settle) job.pub.state = 'settling';
       this.pushJob(room);
@@ -755,6 +781,7 @@ export class Orchestrator {
     if (room.payments.length > 200) room.payments.shift();
     if (p.state === 'confirmed' && was !== 'confirmed') {
       const w = room.workers.get(p.workerId);
+      if (room.job?.pub.jobId === p.jobId) room.job.tel?.paid(p.workerId, BigInt(p.amount));
       if (w) { w.pub.earned = (BigInt(w.pub.earned || '0') + BigInt(p.amount)).toString(); this.pushWorker(room, w); }
     }
     const ev = p.state === 'pending' ? EV.paymentPending : p.state === 'confirmed' ? EV.paymentConfirmed : EV.paymentFailed;
@@ -775,8 +802,16 @@ export class Orchestrator {
     this.settling.add(room.id);
     const emit = (p: PaymentEvent) => this.emitPayment(room, p);
     const payees = [...job.payees.values()].filter((p) => p.amount > 0n);
+    job.tel?.start('settle'); job.pub.settlement = { ...job.pub.settlement, state: 'settling' };
     try {
-      await this.settlement!.settleJob(job.pub.jobId, job.budget, payees, emit, (k, t) => this.log(room, k, t));
+      const o = await this.settlement!.settleJob(job.pub.jobId, job.budget, payees, emit, (k, t) => this.log(room, k, t));
+      job.pub.settlement = {
+        escrowAmount: job.budget.toString(), escrowTx: o.escrowTx ?? job.pub.settlement?.escrowTx, paidTotal: o.paid.toString(),
+        ...(o.finalized ? { refundAmount: o.refundAmount, refundTx: o.finalizeTx } : {}),
+        state: o.unresolved ? 'settling' : o.finalized && o.failedPayouts === 0 ? 'settled' : 'failed',
+      };
+      job.tel?.end('settle');
+      if (job.pub.metrics && job.tel) { job.pub.metrics.phases = job.tel.phases(); job.pub.metrics.contributions = job.tel.contributions(); }
     } finally {
       if (room.job === job && job.pub.state === 'settling') { job.pub.state = 'completed'; this.pushJob(room); }
       this.log(room, 'done', `settlement finished for ${job.pub.jobId}`);

@@ -12,6 +12,7 @@ import type { Preview, Running } from './ArrivalCard';
 import { ConsentCard } from './ConsentCard';
 import { Earnings } from './Earnings';
 import { IdentityCard } from './IdentityCard';
+import { LeaveJobButton } from './LeaveJobButton';
 import { MeStrip } from './MeStrip';
 
 const MAX_THUMBS = 8;
@@ -191,6 +192,7 @@ export function WorkerView({ roomId, session, bench: sessionBench, onStop }: { r
         {!sharing && !session && <ConsentCard ready={status === 'joined'} benching={status === 'benchmarking'} bench={bench} sharing={sharing} conc={conc} label={label}
           wake={wake} wakeSupported={wl.supported} wakeHeld={wl.held}
           onStart={start} onConc={changeConc} onLabel={setLabel} onWake={setWake} />}
+        {sharing && job?.state === 'running' && <LeaveJobButton onLeft={() => { toggle(false); onStop?.(); }} />}
         {sharing && Object.keys(jobs).length === 0 && <p className="recruitline" aria-live="polite">{recruitLine()}</p>}
         <details className="more panel-more">
           <summary>Identity, payouts &amp; wallet</summary>
