@@ -19,9 +19,9 @@ Assets: the coordinator's Tachi key (test funds), the ENS issuer key (test names
 ## Invariants enforced in code
 
 ### 1. Predefined workloads only, no remote code
-- Only `mandelbrot-v1` is a supported workload (`SUPPORTED_WORKLOADS` in `packages/shared/src/protocol.ts`). Workers receive a typed render spec, not code.
-- The worker runtime (`apps/web/src/worker/compute.worker.ts`) validates the spec with the same zod schema (`MandelbrotSpecSchema`) and tile bounds before computing.
-- ENS eligibility requires the worker to advertise `mandelbrot-v1` in its `swarmos.workloads` record (`packages/ens/src/eligibility.ts`).
+- Four workloads are supported: `mandelbrot-v1`, `image-filter-v1`, `matmul-v1`, `montecarlo-pi-v1` (`SUPPORTED_WORKLOADS`, `packages/shared`). Workers receive a typed spec and unit, never code. The rule is detailed in the V3 section (invariant 15).
+- The worker runtime (`apps/web/src/worker/compute.worker.ts`) validates the spec with the workload's zod schema and runs the kernel's `checkUnit` before computing.
+- ENS eligibility requires the device to advertise the job's workload in its `swarmos.workloads` record (`packages/ens/src/eligibility.ts`).
 
 ### 2. Input validation against LIMITS
 - Every client-to-server payload is parsed with zod (`safeParse`) in `apps/server/src/index.ts` before use. Invalid payloads are dropped; extra fields are stripped.
@@ -52,6 +52,7 @@ Assets: the coordinator's Tachi key (test funds), the ENS issuer key (test names
 
 ### 6. Per-socket rate limiting
 - Each socket has a token bucket: capacity 120, refilled at 60 per second (`apps/server/src/ratelimit.ts`). Over-limit events are dropped with an explicit error or ack, and the flooder cannot starve other sockets (adversarial test group 8).
+- Task packets (`task:accepted`, `task:progress`, `task:completed`) use a separate bucket: capacity 1500, refilled at 600 per second. Before this change, completions were dropped by the general bucket on fast units, and each waited the 30 s assignment timeout (DECISIONS.md #14).
 
 ### 7. Payout recipient snapshotted from ENS
 - The payee's recipient address is resolved from ENS and snapshotted at the worker's first accepted tile (`apps/server/src/orchestrator.ts`, `settlement.ts`). It is recorded with the payment and is never redirected later.
@@ -95,6 +96,45 @@ Assets: the coordinator's Tachi key (test funds), the ENS issuer key (test names
 - **Release.** Acceptance authorizes one job. After the job settles, the provider is released back to the registry, and its session for that room is deleted (REPORT.md R-2).
 - **Rate limits.** Per owner room: one recruitment per job, at most 2 rounds, at most 8 invitations per round. Per provider: one pending invitation and at most 6 invitations per minute. Global invitations per minute are capped. The directory sent to owners is throttled and contains only public fields (no IP, socket id, nonce, proof or session token).
 
+### 15. V3: no code execution, unknown workloads rejected
+- Each workload is a predefined, audited kernel in `@swarmos/compute` behind one interface (spec schema, partition, input bytes, execute, verify, ops). No user code is ever executed.
+- `parseWorkloadSpec` (`packages/shared/src/workloads.ts`) rejects an unknown `workload` id with an error. It is never mapped to `mandelbrot-v1`. An unknown id from the LLM is rejected, and the deterministic planner takes over.
+
+### 16. V3: validation on the server and on the device
+- The server validates every V3 payload with zod and `WORKLOAD_LIMITS` (image up to 1024 px per side, matrices up to 256 with entries within ±1000, Monte Carlo batches 10,000 to 5,000,000 samples).
+- The device checks the shape, bounds, consent and exact input length before it executes (`checkAssignment`, `apps/web/src/worker/task.ts`). The Web Worker then runs the kernel's `checkUnit` (`apps/web/src/worker/compute.worker.ts`).
+
+### 17. V3: upload handling
+- `POST /api/upload` requires the room owner token (`x-owner-token`, checked by `rooms.verifyOwner`). It is rate-limited per room and per IP.
+- Raw bytes only. The size cap is 4 MiB. The byte length must match the declared dimensions, and matrix entries must be integers within ±1000.
+- Held in server memory only, for 30 minutes, at most 2 per room. Lookups are room-scoped: an upload id from another room looks the same as a missing one (`apps/server/src/uploads.ts`).
+- Never written to disk. Never logged: `uploads.ts` contains no logging calls (checked by reading the file; this is not a test).
+
+### 18. V3: consent at the owner level and per device
+- A job that uses an upload requires `shareDataConsent: true` (`JobCreateSchema`). The owner UI shows a consent box that says the data goes to other people's devices.
+- Each device chooses its workloads (`WorkloadConsentSchema`, at least one). The server offers a unit only to a device whose consent includes that workload (`apps/server/src/orchestrator.ts`). The device refuses an assignment for a workload it did not consent to (`not consented`).
+
+### 19. V3: ENS workload records
+- New subnames publish the device's consented list in `swarmos.workloads`.
+- A consent change for an existing name writes **only** that text record. The name and the payout address stay the same (`packages/ens/src/index.ts`, `apps/server/src/orchestrator.ts`).
+- Eligibility is per workload and is re-checked live on accept, with the cache bypassed (the same join-time check as recruitment).
+
+### 20. V3: per-kernel spot-checks are probabilistic
+- `mandelbrot-v1`, `image-filter-v1` and `matmul-v1`: up to 24 sampled pixels or entries per unit are recomputed (`SPOT_CHECK_SAMPLES = 24`, `apps/server/src/scheduler.ts`). Detection is probabilistic.
+- `montecarlo-pi-v1`: a batch of at most 2M samples is recomputed exactly. A larger batch is recomputed with probability 2M / batch size. Every batch passes a statistical check (hit rate within 8σ of π/4).
+- None of these checks is proof of computation.
+
+### 21. V3: task-packet limiter bounds
+- Task packets have their own bucket (capacity 1500, refilled at 600 per second). Other socket events keep the general bucket (capacity 120, refilled at 60 per second). Flooding one class does not starve the other.
+
+### 22. V3: prefetch bounds and deadlines
+- A device declares `prefetch` between 0 and 4. The server clamps it to `MAX_PREFETCH = 2`, and never prefetches to a device that did not declare it (`apps/server/src/scheduler.ts`).
+- A queued unit's deadline is `timeout × (1 + floor(slot / maxConcurrent))`. Each assignment is still single-use, and a `task:reassigned` event cancels a queued or running unit on the device.
+
+### 23. V3: leave semantics
+- `worker:leave` stops the device, revokes its in-flight units and reassigns them. Verified units stay paid. Nothing in flight is paid. A recruited device is released (`apps/server/test/leave.test.ts`, unit-tested).
+- No live run of leave is recorded in EVIDENCE.md.
+
 ## Security test result
 
 `node --import tsx tests/security/adversarial.mjs` against a real server with real socket.io clients, run 2026-12-05:
@@ -109,6 +149,8 @@ Findings fixed during this run:
 - **F3 (Info):** the budget cap existed only in the orchestrator; schema allowed 1000. Now `LIMITS.maxBudgetUnits = 25`.
 
 The 6 INFO results are observations, not failures.
+
+V3 integration run (local server, live ENS, Tachi and Gemini; EVIDENCE.md "V3 integration"): adversarial **121 PASS, 0 FAIL, 6 INFO**; `payments.mjs` 12 pass, 0 fail; `recruit.mjs` 26 pass, 0 fail.
 
 **Not covered by this run:** ENS spoofing and payout-recipient paths, and payment confirmation (ENS and settlement were disabled with `ENS_DISABLED=1 SETTLEMENT_DISABLED=1`). These are covered by ENS and Tachi unit tests, by the live Tachi smoke test (on-chain duplicate payout reverted with `receipt used`), and by the live milestone D run, where payout recipients were independently confirmed to equal the ENS-resolved addresses (docs/EVIDENCE.md). The ENS and payment boundary has its own regression suite; see the next section.
 
@@ -148,7 +190,7 @@ Source: `tests/security/REPORT.md`, section "Recruitment". Evidence: `apps/serve
 ## Known limitations
 
 1. **Centralized coordinator.** One server schedules tiles, spot-checks results, holds the settlement key, and issues ENS subnames. It is a single point of trust and of failure. It is not decentralized.
-2. **Spot-checks are not proof of computation.** Each tile is verified by recomputing 24 sampled pixels. Detection is probabilistic: a forgery that is wrong on a fraction `f` of pixels passes with probability about `(1-f)^24`. Sampled spot-checks are coordinator-based verification, **not** a trustless proof that the work was done.
+2. **Spot-checks are not proof of computation.** For `mandelbrot-v1`, `image-filter-v1` and `matmul-v1`, each unit is verified by recomputing up to 24 sampled pixels or entries. Detection is probabilistic: a forgery that is wrong on a fraction `f` of the samples passes with probability about `(1-f)^24`. Monte Carlo batches are recomputed exactly only up to 2M samples (otherwise with probability 2M / batch size). Sampled spot-checks are coordinator-based verification, **not** a trustless proof that the work was done.
 3. **Browser test wallet key in localStorage.** The worker's Tachi test key is stored in the browser's `localStorage` (`apps/web/src/wallet.ts`). That is not secure key storage. Use test assets only.
 4. **ENS scoped permission is resolver-wide, not per subname.** The ENSv2 scoped `ROLE_SET_TEXT` grant applies to one text key on every name the parent resolver serves, not to a single worker subname. An operator with that grant could blank a workload record on a sibling worker. Per-worker isolation would need one resolver per worker. The permission demo ran live on Sepolia (grant, blank → ineligible, restore → eligible; deployments/ens-permission-demo.json); the "operator cannot change the payout address" check was an `eth_call` simulation that reverted, not a broadcast transaction.
 5. **In-flight compute is lost on restart.** Running jobs and tiles are not persisted. Only accepted-but-unsettled payouts are recovered from the journal.
@@ -162,7 +204,14 @@ Source: `tests/security/REPORT.md`, section "Recruitment". Evidence: `apps/serve
 13. **Self-reported benchmarks** affect selection and planned share, not pay (R-3). A device can waste time by claiming a high benchmark and then stalling. Timeouts reassign its tiles.
 14. **No explicit leave-job action** (R-5). A recruit can stop sharing or disconnect, and the job then stays open until cancelled.
 15. **The provider directory is visible to every owner** (labels, ENS names, payout address, status, benchmark) (R-6).
-16. **Public wall time is network- and host-bound.** 27 to 83 seconds for 64 tiles at 512², against 2 to 4 seconds locally.
+16. **Public wall time is network- and host-bound.** 27 to 83 seconds for 64 tiles at 512², against seconds locally (EVIDENCE.md, "V3 integration").
+17. **Image data is visible to participating devices.** While a job runs, a device that runs `image-filter-v1` receives the pixels of its tile plus a halo of the owner's image. The server does not persist it, but a device can copy what it receives, and the code cannot prevent that. The owner must tick consent, and each device must have consented to the workload.
+18. **Matmul and image checks are sampled.** Up to 24 entries or pixels per unit are recomputed. A wrong result that touches few of them can pass.
+19. **Monte Carlo large batches are only partly recomputed.** A batch above 2M samples is recomputed with probability 2M / batch size. Every batch passes only a statistical plausibility check otherwise.
+20. **The coordinator remains centralized.** It schedules and verifies all units, holds the payout key and the ENS issuer key, keeps uploads in its memory, and issues the ENS subnames.
+21. **Uploads are lost on restart.** They exist only in server memory, with a 30-minute TTL.
+22. **Leave job has no live run.** `worker:leave` is unit-tested. No live run of it is recorded in EVIDENCE.md.
+23. **Public V3 is not deployed.** All V3 evidence is from a local server with live ENS, Tachi and Gemini. The public deployment runs a V2 revision until V3 is deployed.
 
 ## Reporting
 

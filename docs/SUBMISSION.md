@@ -44,6 +44,28 @@ Status key: **Done** = in the repo and backed by evidence. **Pending** = needs a
 | Honest scope: not a native AirDrop integration; no Bluetooth, proximity or OS notifications | Done | README (top), SECURITY.md limitations 12 to 16 |
 | Public wall time documented as network-bound | Done | README "Recruitment timing"; EVIDENCE.md |
 
+## V3 (multi-workload engine, branch `v3`)
+
+V3 evidence is local (one machine, live ENS Sepolia, Tachi Signet and Gemini, headless browsers). It is not yet on the public deployment.
+
+| Item | Status | Evidence |
+|---|---|---|
+| Four audited workloads (`mandelbrot-v1`, `image-filter-v1`, `matmul-v1`, `montecarlo-pi-v1`); no user code is executed; unknown ids are rejected | Done (local) | DECISIONS.md #14; `packages/shared/src/workloads.ts`; SECURITY.md invariants 15 to 16 |
+| Image-filter full flow: owner upload with consent, Gemini picks the workload, recruited devices, paid, refund shown separately | Done (local) | EVIDENCE.md "V3 integration" |
+| Matmul-v1 and Monte Carlo live and paid | Done (local) | EVIDENCE.md "V3 integration" |
+| Per-device workload consent, published to ENS `swarmos.workloads`; a consent change updates only that record | Done (local) | EVIDENCE.md "Returning identity + consent change"; `packages/ens/src/index.ts` |
+| Eligibility per workload, re-checked on accept | Done (local) | README "ENS integration"; DECISIONS.md #14 |
+| Planner refusal stands only if the deterministic classifier also finds no workload (fix 7a24c37) | Done | EVIDENCE.md "V3 integration" |
+| Telemetry: measured phases and per-device contributions; device compute labelled self-reported; refund as a separate transfer | Done (local) | DECISIONS.md #14; job summary (`apps/web/src/components/owner/JobSummary.tsx`) |
+| Leave job: verified units paid, in-flight units not paid | Unit-tested. No live run recorded | `apps/server/test/leave.test.ts`; SECURITY.md invariant 23 |
+| Pipelining (persistent pool, bounded prefetch) and the task-packet limiter fix | Done (local) | EVIDENCE.md "V3 integration", "Pipelining merged"; README "Performance" |
+| Recruit job waits up to 60 s for an eligible device (commit `edb118f`) | Done (local) | EVIDENCE.md "V3 integration" |
+| Automated tests: `npm test` 301 pass, typecheck clean | Done (local) | EVIDENCE.md "V3 integration" |
+| Security suites against V3: adversarial 121 PASS / 0 FAIL / 6 INFO; payments 12/0; recruit 26/0 | Done (local) | SECURITY.md "V3 integration run" |
+| Physical multi-device run on V3 | Pending. Not recorded | EVIDENCE.md (only a V2 run is human-reported) |
+| **Public V3 deployment** (Railway, `/api/version` shows the V3 commit, public V3 paid run) | **Pending (architect)** | README placeholder `PUBLIC V3 RUN`; EVIDENCE.md |
+| Demo video (3 to 4 min, V3 order) | Pending (human). Script is in `docs/DEMO_SCRIPT.md` | `docs/DEMO_SCRIPT.md` |
+
 ## General
 
 | Item | Status | Evidence |
