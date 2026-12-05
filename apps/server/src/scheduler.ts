@@ -10,7 +10,9 @@ import { asRect, kernelOf, toUnit } from '@swarmos/compute';
 export const SPOT_CHECK_SAMPLES = 24;
 
 /** recruited (default true) + maxShare (default unlimited): plan-derived gating; tiles assigned or accepted count toward the share. */
-export interface SchedWorker { workerId: string; sharing: boolean; maxConcurrent: number; bench: number; recruited?: boolean; maxShare?: number }
+/** Server-side ceiling on units queued beyond maxConcurrent for one worker (the client must also declare it). */
+export const MAX_PREFETCH = 2;
+export interface SchedWorker { workerId: string; sharing: boolean; maxConcurrent: number; /** extra units queued client-side (already clamped by the caller) */ prefetch?: number; bench: number; recruited?: boolean; maxShare?: number }
 export interface Task {
   taskId: string; unit: WorkUnit; /** convenience copy of unit when it is a rect (V2 field) */ rect?: TileRect; state: TaskState;
   assignmentId?: string; workerId?: string; deadline?: number;
@@ -58,7 +60,7 @@ export class Scheduler {
   /** Register or update a worker. Does not assign; call pump(). */
   upsertWorker(w: SchedWorker): Revoked[] {
     const prev = this.workers.get(w.workerId);
-    this.workers.set(w.workerId, { ...w, maxConcurrent: Math.min(w.maxConcurrent, LIMITS.maxConcurrentTilesPerWorker) });
+    this.workers.set(w.workerId, { ...w, maxConcurrent: Math.min(w.maxConcurrent, LIMITS.maxConcurrentTilesPerWorker), prefetch: Math.max(0, Math.min(w.prefetch ?? 0, MAX_PREFETCH)) });
     return prev?.sharing && !w.sharing ? this.revokeWorker(w.workerId, 'stopped_sharing') : [];
   }
   removeWorker(workerId: string): Revoked[] {
@@ -95,21 +97,34 @@ export class Scheduler {
     const taken = new Map<string, number>();
     for (const t of this.tasks.values()) if (t.workerId && (t.state === 'assigned' || t.state === 'accepted')) taken.set(t.workerId, (taken.get(t.workerId) ?? 0) + 1);
     const out: Assignment[] = [];
+    let pendingLeft = this.count('pending');
+    const nSharing = [...this.workers.values()].filter((w) => w.sharing && w.recruited !== false).length;
     for (const t of this.tasks.values()) {
       if (t.state !== 'pending') continue;
-      let best: SchedWorker | null = null; let bestScore = -1;
-      for (const w of this.workers.values()) {
-        const l = load.get(w.workerId)!;
-        if (!w.sharing || l >= w.maxConcurrent || t.failedWorkers.has(w.workerId)) continue;
-        if (w.recruited === false || (taken.get(w.workerId) ?? 0) >= (w.maxShare ?? Infinity)) continue;
-        const score = Math.max(w.bench, 1) / (l + 1);
-        if (score > bestScore) { best = w; bestScore = score; }
-      }
+      // Pass 1: a worker with a free compute slot. Pass 2 (prefetch): queue one behind a busy worker, only while more units
+      // are pending than there are workers, so a slow worker cannot hoard the tail while others sit idle.
+      const pick = (extra: boolean) => {
+        let best: SchedWorker | null = null; let bestScore = -1;
+        for (const w of this.workers.values()) {
+          const l = load.get(w.workerId)!;
+          const cap = w.maxConcurrent + (extra ? w.prefetch ?? 0 : 0);
+          if (!w.sharing || l >= cap || t.failedWorkers.has(w.workerId)) continue;
+          if (w.recruited === false || (taken.get(w.workerId) ?? 0) >= (w.maxShare ?? Infinity)) continue;
+          const score = Math.max(w.bench, 1) / (l + 1);
+          if (score > bestScore) { best = w; bestScore = score; }
+        }
+        return best;
+      };
+      const best = pick(false) ?? (pendingLeft > nSharing ? pick(true) : null);
       if (!best) continue;
+      pendingLeft--;
       const assignmentId = randomBytes(16).toString('hex');
-      t.state = 'assigned'; t.assignmentId = assignmentId; t.workerId = best.workerId; t.deadline = this.now() + this.timeoutMs;
+      // A prefetched unit waits behind running ones: its deadline grows by one timeout per full round of queue ahead of it.
+      const slot = load.get(best.workerId)!;
+      const rounds = slot >= best.maxConcurrent ? Math.floor(slot / best.maxConcurrent) : 0;
+      t.state = 'assigned'; t.assignmentId = assignmentId; t.workerId = best.workerId; t.deadline = this.now() + this.timeoutMs * (1 + rounds);
       this.assignments.set(assignmentId, { taskId: t.taskId, workerId: best.workerId, status: 'active' });
-      load.set(best.workerId, load.get(best.workerId)! + 1);
+      load.set(best.workerId, slot + 1);
       taken.set(best.workerId, (taken.get(best.workerId) ?? 0) + 1);
       out.push({ taskId: t.taskId, assignmentId, workerId: best.workerId, unit: t.unit, rect: t.rect, deadline: t.deadline });
     }

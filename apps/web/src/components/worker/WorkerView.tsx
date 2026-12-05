@@ -3,7 +3,7 @@ import { EV } from '@swarmos/shared';
 import type { JobPlan, JobPublic, PaymentEvent, RoomState, TaskAssigned, WorkerPublic } from '@swarmos/shared';
 import { colorize } from '@swarmos/compute';
 import { getSocket, store } from '../../socket';
-import { WorkerPool, runBenchmark } from '../../worker/pool';
+import { PREFETCH_DECLARED, WorkerPool, runBenchmark } from '../../worker/pool';
 import { checkAssignment, loadConsent } from '../../worker/task';
 import { upsertPayment } from '../../lib/useOwnerRoom';
 import { forgetEns, loadOrCreateWallet, loadStoredEns, signProof, storeEns } from '../../wallet';
@@ -49,7 +49,7 @@ export function WorkerView({ roomId, session, bench: sessionBench, onStop }: { r
   const caps = (b: number, c: number) => ({
     cores: Math.max(1, Math.min(64, navigator.hardwareConcurrency || 1)),
     userAgentClass: (/Mobi|Android|iPhone/i.test(navigator.userAgent) ? 'mobile' : 'desktop') as 'mobile' | 'desktop',
-    benchItersPerMs: b, maxConcurrent: c,
+    benchItersPerMs: b, maxConcurrent: c, prefetch: PREFETCH_DECLARED,
   });
   const nonce = useRef<string | null>(null);
   const [claimed, setClaimed] = useState<string | null>(null);
@@ -107,7 +107,7 @@ export function WorkerView({ roomId, session, bench: sessionBench, onStop }: { r
         const res = await p.run({ spec: chk.spec, unit: chk.unit, input: chk.input }, (f) => {
           patch(t.assignmentId, (j) => ({ ...j, fraction: f }));
           if (Date.now() - lastSent > 500) { lastSent = Date.now(); s.emit(EV.taskProgress, { assignmentId: t.assignmentId, fraction: f }); }
-        });
+        }, t.assignmentId);
         s.emit(EV.taskCompleted, { assignmentId: t.assignmentId, computeMs: res.computeMs }, res.buffer);
         setDone((n) => n + 1);
         if (chk.unit.kind === 'rect') {
@@ -116,14 +116,15 @@ export function WorkerView({ roomId, session, bench: sessionBench, onStop }: { r
             : chk.spec.workload === 'image-filter-v1' && res.buffer.byteLength === w * h * 4 ? new Uint8ClampedArray(res.buffer.slice(0)) : undefined;
           if (px) setRecent((r) => [{ w, h, px: px as Uint8ClampedArray<ArrayBuffer> }, ...r].slice(0, MAX_THUMBS));
         }
-      } catch { /* terminated or failed: server reassigns on timeout/stop */ }
+      } catch (e) { if ((e as Error).message === 'queue full') console.warn('swarmos: local queue full; unit left to the server timeout', t.taskId); /* else terminated/cancelled/failed: the server re-queues it */ }
       setJobs((r) => { const { [t.assignmentId]: _x, ...rest } = r; return rest; });
     };
     const onJobUpd = (j: JobPublic) => setJob({ state: j.state, plan: j.plan });
     const onPlanned = (plan: JobPlan) => setJob((j) => ({ state: j?.state ?? 'running', plan }));
     const onRejected = () => setRejected((n) => n + 1);
+    const onRevoked = (e: { assignmentId?: string }) => { if (e?.assignmentId) p.cancel(e.assignmentId); }; // revoked queued unit is never computed
     s.on('connect', join); s.on('disconnect', onDisc);
-    s.on(EV.jobUpdated, onJobUpd); s.on(EV.jobPlanned, onPlanned); s.on(EV.taskAssigned, onAssigned); s.on(EV.taskRejected, onRejected);
+    s.on(EV.jobUpdated, onJobUpd); s.on(EV.jobPlanned, onPlanned); s.on(EV.taskAssigned, onAssigned); s.on(EV.taskRejected, onRejected); s.on(EV.taskReassigned, onRevoked);
     s.on(EV.workerJoined, onWorker); s.on(EV.workerUpdated, onWorker);
     s.on(EV.paymentPending, onPay); s.on(EV.paymentConfirmed, onPay); s.on(EV.paymentFailed, onPay);
     const hb = setInterval(() => s.emit(EV.workerHeartbeat), 10_000);
@@ -136,7 +137,7 @@ export function WorkerView({ roomId, session, bench: sessionBench, onStop }: { r
     } else if (s.connected) join();
     return () => {
       clearInterval(hb); s.off('connect', join); s.off('disconnect', onDisc);
-      s.off(EV.jobUpdated, onJobUpd); s.off(EV.jobPlanned, onPlanned); s.off(EV.taskAssigned, onAssigned); s.off(EV.taskRejected, onRejected);
+      s.off(EV.jobUpdated, onJobUpd); s.off(EV.jobPlanned, onPlanned); s.off(EV.taskAssigned, onAssigned); s.off(EV.taskRejected, onRejected); s.off(EV.taskReassigned, onRevoked);
       s.off(EV.workerJoined, onWorker); s.off(EV.workerUpdated, onWorker);
       s.off(EV.paymentPending, onPay); s.off(EV.paymentConfirmed, onPay); s.off(EV.paymentFailed, onPay);
       p.terminateAll();
