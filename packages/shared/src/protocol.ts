@@ -89,6 +89,8 @@ export interface DeviceCapabilities {
   /** Measured benchmark: Mandelbrot iterations per millisecond in a Web Worker. */
   benchItersPerMs: number;
   maxConcurrent: number; // user-permitted concurrency (1..LIMITS.maxConcurrentTilesPerWorker)
+  /** Extra units the client can queue locally beyond maxConcurrent (0/absent = none; the server never prefetches to a client that did not declare it). */
+  prefetch?: number;
 }
 
 export interface WorkerPublic {
@@ -170,6 +172,7 @@ export const WorkerRegisterSchema = z.object({
     userAgentClass: z.enum(['mobile', 'desktop', 'unknown']),
     benchItersPerMs: z.number().min(0).max(1e7),
     maxConcurrent: z.number().int().min(1).max(LIMITS.maxConcurrentTilesPerWorker),
+    prefetch: z.number().int().min(0).max(4).optional(),
   }),
   /** Optional ENS name the worker claims; server verifies by resolution. */
   ensName: z.string().max(255).optional(),

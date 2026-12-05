@@ -8,7 +8,7 @@ import { failedIdentity } from '@swarmos/ens';
 import type { IdentityService } from './identity';
 import type { SettlementService } from './settlement';
 import { costOf, formatUnits, opsOf, parsePrice, toBaseUnits, worstCaseCost } from './pricing';
-import { Scheduler, SPOT_CHECK_SAMPLES, type Assignment, type Revoked, type CompleteResult } from './scheduler';
+import { Scheduler, MAX_PREFETCH, SPOT_CHECK_SAMPLES, type Assignment, type Revoked, type CompleteResult } from './scheduler';
 import type { Room, RoomManager, WorkerRec, JobRun } from './rooms';
 import { UnsupportedWorkloadError, allowedWorkloads, supports, type PlanUpload, type Planner } from './planner';
 import { UploadStore } from './uploads';
@@ -92,7 +92,7 @@ export class Orchestrator {
     }
     return {
       workerId: id, sharing, recruited: job ? job.recruited.has(id) : true, maxShare,
-      maxConcurrent: w.pub.capabilities.maxConcurrent, bench: w.pub.capabilities.benchItersPerMs,
+      maxConcurrent: w.pub.capabilities.maxConcurrent, prefetch: Math.min(w.pub.capabilities.prefetch ?? 0, MAX_PREFETCH), bench: w.pub.capabilities.benchItersPerMs,
     };
   }
   private maxPriceOf(room: Room) { return (room.job as (JobRun & { maxPrice?: bigint }) | null)?.maxPrice; }

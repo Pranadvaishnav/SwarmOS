@@ -26,6 +26,7 @@ const NB = BROWSER ? arg('browsers', 1) : 0;
 const DROP = process.argv.includes('--drop-one');
 const RECRUIT = process.argv.includes('--recruit');
 const TELEMETRY = process.argv.includes('--telemetry'); // print the server's measured phase timings + per-device contributions
+const LAT = arg('latency', 0); // --latency=N: one-way delay (ms) on every TCP chunk between all clients and the server (a TCP delay proxy; approximates RTT = 2N, NOT bandwidth). Simulated network, say so when reporting.
 const WL = process.argv.find((a) => a.startsWith('--workload='))?.slice(11); // image | matmul | pi
 if (WL && !['image', 'matmul', 'pi'].includes(WL)) { console.error('--workload must be image|matmul|pi'); process.exit(2); }
 const CONSENT = WL ? ['mandelbrot-v1', { image: 'image-filter-v1', matmul: 'matmul-v1', pi: 'montecarlo-pi-v1' }[WL]] : ['mandelbrot-v1'];
@@ -55,10 +56,21 @@ const emitAck = (s, ev, ...a) => new Promise((res) => s.emit(ev, ...a, res));
 
 async function startServer() {
   if (EXT) { if (!(await fetch(URL_ + '/healthz')).ok) fail('external server unhealthy'); console.log('using existing server', URL_); return; }
-  const p = spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/index.ts'], { env: { ...process.env, PORT: String(PORT), ...(DROP || WL || (RECRUIT && process.argv.includes('--deterministic')) ? { GEMINI_API_KEY: '', ANTHROPIC_API_KEY: '' } : {}) } /* drop-one (and --recruit --deterministic) use the deterministic planner so job size is predictable; --recruit otherwise uses the live LLM planner */, stdio: 'inherit' });
+  const p = spawn(process.execPath, ['--import', 'tsx', 'apps/server/src/index.ts'], { env: { ...process.env, PORT: String(LAT ? PORT + 100 : PORT), ...(DROP || WL || (RECRUIT && process.argv.includes('--deterministic')) ? { GEMINI_API_KEY: '', ANTHROPIC_API_KEY: '' } : {}) } /* drop-one (and --recruit --deterministic) use the deterministic planner so job size is predictable; --recruit otherwise uses the live LLM planner */, stdio: 'inherit' });
   procs.push(p);
-  for (let i = 0; i < 50; i++) { try { if ((await fetch(URL_ + '/healthz')).ok) return; } catch {} await sleep(200); }
-  fail('server did not start');
+  const direct = `http://localhost:${LAT ? PORT + 100 : PORT}`;
+  let up = false;
+  for (let i = 0; i < 50 && !up; i++) { try { up = (await fetch(direct + '/healthz')).ok; } catch {} if (!up) await sleep(200); }
+  if (!up) fail('server did not start');
+  if (LAT) await startDelayProxy(PORT, PORT + 100, LAT);
+}
+async function startDelayProxy(listen, target, ms) {
+  const { createServer, connect } = await import('node:net');
+  const pipe = (from, to) => { from.on('data', (d) => setTimeout(() => { if (!to.destroyed) to.write(d); }, ms)); from.on('end', () => setTimeout(() => to.end(), ms)); from.on('error', () => to.destroy()); };
+  const srv = createServer((c) => { const t = connect(target, '127.0.0.1'); pipe(c, t); pipe(t, c); c.on('close', () => t.destroy()); t.on('close', () => c.destroy()); });
+  await new Promise((res) => srv.listen(listen, res));
+  procs.push({ kill: () => srv.close() });
+  console.log(`latency proxy :${listen} -> :${target}, +${ms} ms each way (simulated)`);
 }
 
 function nodeWorker(roomId) {

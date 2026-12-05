@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { EV, providerProofScope } from '@swarmos/shared';
 import type { InvitationPublic, InvitationState, PaymentEvent, ProviderPublic, RoomState, WorkloadId } from '@swarmos/shared';
 import { getSocket } from '../socket';
-import { runBenchmark } from '../worker/pool';
+import { PREFETCH_DECLARED, runBenchmark } from '../worker/pool';
 import { loadConsent, saveConsent } from '../worker/task';
 import { loadOrCreateWallet, loadStoredEns, signProof, storeEns } from '../wallet';
 import { upsertPayment } from './useOwnerRoom';
@@ -22,7 +22,7 @@ const CONC = Math.max(1, Math.min(2, (navigator.hardwareConcurrency || 2) - 1));
 const caps = (b: number) => ({
   cores: Math.max(1, Math.min(64, navigator.hardwareConcurrency || 1)),
   userAgentClass: (/Mobi|Android|iPhone/i.test(navigator.userAgent) ? 'mobile' : 'desktop') as 'mobile' | 'desktop',
-  benchItersPerMs: b, maxConcurrent: CONC,
+  benchItersPerMs: b, maxConcurrent: CONC, prefetch: PREFETCH_DECLARED,
 });
 
 export function useProvider() {
