@@ -248,7 +248,8 @@ async function main() {
     const ours = new Set((await Promise.all(browsers.map((b) => b.evalJs(`Object.keys(localStorage).filter(k=>k.startsWith('swarmos.ens.v1.')).map(k=>localStorage.getItem(k)).join(',')`).catch(() => '')))).join(',').split(',').filter(Boolean));
     const recruitedNames = (recruitSummary?.invitations ?? []).filter((i) => i.state === 'accepted').map((i) => i.targetEnsName);
     console.log('harness ENS names:', [...ours].join(' '), '| accepted:', recruitedNames.join(' '));
-    for (const n of recruitedNames) if (!ours.has(n)) fail(`accepted device ${n} is not one of this harness's browsers`);
+    // Without ENS (no .env) devices have no ENS names; the click check above is then the ownership check.
+    if (ours.size) for (const n of recruitedNames) if (!ours.has(n)) fail(`accepted device ${n} is not one of this harness's browsers`);
     for (const wid of workerIds) if (!idents.has(wid)) fail(`recruit ${wid} has no ENS identity`);
     if (workerIds.size < NB) fail(`only ${workerIds.size}/${NB} recruits contributed tiles`);
   }
