@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { EV, providerProofScope } from '@swarmos/shared';
 import type { InvitationPublic, InvitationState, PaymentEvent, ProviderPublic, RoomState, WorkloadId } from '@swarmos/shared';
 import { getSocket } from '../socket';
+import { myPayments } from './myPayments';
 import { PREFETCH_DECLARED, runBenchmark } from '../worker/pool';
 import { loadConsent, saveConsent } from '../worker/task';
 import { loadOrCreateWallet, loadStoredEns, signProof, storeEns } from '../wallet';
@@ -138,5 +139,5 @@ export function useProvider() {
     };
   }, [announce, wallet.address]);
 
-  return { consent, setConsent, wallet, phase, error, online, me, invite, closed, dismissClosed: () => setClosed(null), session, payments, released, bench: bench.current, goAvailable, goOffline, respond, benchValue: () => bench.current, conc: CONC };
+  return { consent, setConsent, wallet, phase, error, online, me, invite, closed, dismissClosed: () => setClosed(null), session, payments: myPayments(payments, wallet.address), released, bench: bench.current, goAvailable, goOffline, respond, benchValue: () => bench.current, conc: CONC };
 }

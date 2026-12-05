@@ -1,12 +1,13 @@
 import type { PaymentEvent, WorkerPublic } from '@swarmos/shared';
 import { fmtToken } from '../../lib/format';
+import { earnedTotal } from '../../lib/myPayments';
 import { IdentityBadge } from '../swarm/IdentityBadge';
 
 /** Always-visible summary: your ENS name (from ENS, never self-declared) and what you have earned. */
 export function MeStrip({ me, sharing, payments, welcomeBack }: { me: WorkerPublic | null; sharing: boolean; payments: PaymentEvent[]; welcomeBack: boolean }) {
   if (!me || (!sharing && me.identityStatus === 'none')) return null;
   const pending = me.identityStatus === 'issuing' || me.identityStatus === 'resolving';
-  const earned = (() => { try { return BigInt(me.earned) > 0n; } catch { return false; } })();
+  const total = earnedTotal(payments); const earned = total > 0n;
   const name = me.identity?.ensName;
   return (
     <div className="me" aria-label="Your device">
@@ -17,7 +18,7 @@ export function MeStrip({ me, sharing, payments, welcomeBack }: { me: WorkerPubl
       </div>
       <div className="me-earn">
         <span className="eyebrow">earned</span>
-        {earned ? <b className="mono amber">{fmtToken(me.earned)}</b> : <b className="mono dim">—</b>}
+        {earned ? <b className="mono amber">{fmtToken(total)}</b> : <b className="mono dim">—</b>}
         <small className="dim">{earned ? `tSWARM · ${me.tilesCompleted} tiles` : `${me.tilesCompleted} tiles · paid on Tachi when the job settles`}</small>
         {payments.some((p) => p.state === 'pending') && <small className="accent">payment pending…</small>}
       </div>
