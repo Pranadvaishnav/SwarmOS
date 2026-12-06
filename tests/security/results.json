@@ -1,5 +1,5 @@
 {
-  "ranAt": "2026-12-05T16:39:58.422Z",
+  "ranAt": "2026-12-05T17:53:24.255Z",
   "results": [
     {
       "group": "1-authz",
@@ -273,13 +273,13 @@
     },
     {
       "group": "2-malformed",
-      "name": "room:join rejected: payload={\"roomId\":\"c0a4568ad6\",\"role\":\"admin\"}",
+      "name": "room:join rejected: payload={\"roomId\":\"bf713feb09\",\"role\":\"admin\"}",
       "status": "PASS",
       "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
     },
     {
       "group": "2-malformed",
-      "name": "room:join rejected: payload={\"roomId\":\"c0a4568ad6\",\"role\":\"worker\",\"sessionToken\":\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"}",
+      "name": "room:join rejected: payload={\"roomId\":\"bf713feb09\",\"role\":\"worker\",\"sessionToken\":\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"}",
       "status": "PASS",
       "evidence": "{\"ok\":false,\"error\":\"invalid payload\"}"
     },
@@ -389,7 +389,7 @@
       "group": "2-malformed",
       "name": "extra fields cannot overwrite workerId/earned; no prototype pollution",
       "status": "PASS",
-      "evidence": "workerId=w-7c7a435f earned=0"
+      "evidence": "workerId=w-4178119f earned=0"
     },
     {
       "group": "2-malformed",
@@ -449,7 +449,7 @@
       "group": "4-cross-worker",
       "name": "B submitting A's assignmentId (correct pixels) -> rejected wrong_worker",
       "status": "PASS",
-      "evidence": "{\"assignmentId\":\"0f7b76261d109ead505fe68d819b0b62\",\"reason\":\"wrong_worker\"}"
+      "evidence": "{\"assignmentId\":\"8a650f5b096b8da7e8e023c872599d70\",\"reason\":\"wrong_worker\"}"
     },
     {
       "group": "4-cross-worker",
@@ -461,7 +461,7 @@
       "group": "4-cross-worker",
       "name": "A's assignment not burned by B's attempt; A completes it, attributed to A",
       "status": "PASS",
-      "evidence": "workerId=w-8f2a5747 A=w-8f2a5747"
+      "evidence": "workerId=w-3b5f8a66 A=w-3b5f8a66"
     },
     {
       "group": "4-cross-worker",
@@ -497,7 +497,7 @@
       "group": "5-forged",
       "name": "forged data never accepted so far",
       "status": "PASS",
-      "evidence": "accepted workers=w-0a67e7d0"
+      "evidence": "accepted workers=w-ba9ba5f8"
     },
     {
       "group": "5-forged",
@@ -539,7 +539,7 @@
       "group": "8-ratelimit",
       "name": "other socket stays responsive during flood",
       "status": "PASS",
-      "evidence": "owner ack latencies ms=91,4,1,1,1"
+      "evidence": "owner ack latencies ms=51,1,1,1,1"
     },
     {
       "group": "8-ratelimit",
@@ -617,7 +617,7 @@
       "group": "10-sharing",
       "name": "stop sharing -> all assigned tiles revoked immediately (stopped_sharing)",
       "status": "PASS",
-      "evidence": "2 ms, reasons=[\"stopped_sharing\",\"stopped_sharing\",\"stopped_sharing\",\"stopped_sharing\"]"
+      "evidence": "3 ms, reasons=[\"stopped_sharing\",\"stopped_sharing\",\"stopped_sharing\",\"stopped_sharing\"]"
     },
     {
       "group": "10-sharing",
@@ -629,7 +629,7 @@
       "group": "10-sharing",
       "name": "completion of revoked tile rejected (stale), nothing accepted",
       "status": "PASS",
-      "evidence": "{\"assignmentId\":\"71bec82dc96e95241e337c5f995b7261\",\"taskId\":\"t0\",\"reason\":\"stale\"}"
+      "evidence": "{\"assignmentId\":\"bdf16506e9108a65ed617ac1148166e4\",\"taskId\":\"t0\",\"reason\":\"stale\"}"
     },
     {
       "group": "10-sharing",
@@ -677,7 +677,7 @@
       "group": "11-nonmember",
       "name": "worker in room B cannot complete room A assignment (cross-room)",
       "status": "PASS",
-      "evidence": "{\"assignmentId\":\"9d1de076db9fe5236cc4aeff284f7cc3\",\"reason\":\"unknown_assignment\"}"
+      "evidence": "{\"assignmentId\":\"6ea73f20a64b5c7d977ceb0a35d3b484\",\"reason\":\"unknown_assignment\"}"
     },
     {
       "group": "11-nonmember",
@@ -725,7 +725,7 @@
       "group": "6-stale",
       "name": "tiles held past 30s deadline are revoked (task:reassigned reason=timeout)",
       "status": "PASS",
-      "evidence": "after 30.3s: [\"timeout\",\"timeout\",\"timeout\",\"timeout\"]"
+      "evidence": "after 31.0s: [\"timeout\",\"timeout\",\"timeout\",\"timeout\"]"
     },
     {
       "group": "6-stale",
