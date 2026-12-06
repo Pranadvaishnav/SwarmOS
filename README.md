@@ -192,7 +192,7 @@ Each device's Tachi key is generated and kept in its own browser; it never reach
 
 Identity persists per key: if a device proves its key but has lost its stored ENS name, the coordinator reuses the name it already issued to that address (re-resolved live; payout must match) instead of minting a new one. A different browser (for example a camera app's built-in browser after scanning a QR code) has a different key; back up and restore to keep one identity. If a key is lost, its funds cannot be recovered through ENS.
 
-**Not verified live:** sending tSWARM. A browser wallet has no Signet BTC for network fees and the coordinator never pays fees, so the send path is unit-tested only.
+**Fees and sending.** Sending costs a few dozen Signet sats paid from the wallet's own Tachi VTXOs; the coordinator never pays. My Wallet shows the wallet's Signet funding address; the faucet is a human step and boarding sats into VTXOs is manual (`npx tsx packages/tachi/scripts/board.ts --key-file=<file>`). The client-side sign-and-relay path is verified on-chain with a funded treasury key (0.0001 tSWARM, receipt status 1, fee 52 sats, [bbebc60d…](https://signet.tachibtcscan.com/tx/0xbbebc60d3e260ac92b43211947396bdbc8c04c6d0ceaaa54e8d59a6f0384d615)); the full faucet → boarding → browser send flow has not been run end to end.
 
 ## Performance (measured locally)
 

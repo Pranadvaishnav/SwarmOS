@@ -57,14 +57,15 @@ V3 evidence is local (one machine, live ENS Sepolia, Tachi Signet and Gemini, he
 | Eligibility per workload, re-checked on accept | Done (local) | README "ENS integration"; DECISIONS.md #14 |
 | Planner refusal stands only if the deterministic classifier also finds no workload (fix 7a24c37) | Done | EVIDENCE.md "V3 integration" |
 | Telemetry: measured phases and per-device contributions; device compute labelled self-reported; refund as a separate transfer | Done (local) | DECISIONS.md #14; job summary (`apps/web/src/components/owner/JobSummary.tsx`) |
-| Leave job: verified units paid, in-flight units not paid | Unit-tested. No live run recorded | `apps/server/test/leave.test.ts`; SECURITY.md invariant 23 |
+| Leave job: verified units paid, in-flight units not paid | Done (local, live ENS/Tachi): real "Leave job" button, 4 in-flight tiles reassigned, leaver paid exactly for its 1 verified tile | EVIDENCE.md "V3 final-pass checks" |
 | Pipelining (persistent pool, bounded prefetch) and the task-packet limiter fix | Done (local) | EVIDENCE.md "V3 integration", "Pipelining merged"; README "Performance" |
 | Recruit job waits up to 60 s for an eligible device (commit `edb118f`) | Done (local) | EVIDENCE.md "V3 integration" |
-| Automated tests: `npm test` 301 pass, typecheck clean | Done (local) | EVIDENCE.md "V3 integration" |
+| Automated tests: `npm test` 320 pass, typecheck clean | Done | EVIDENCE.md "Wallet persistence + My Wallet" |
 | Security suites against V3: adversarial 121 PASS / 0 FAIL / 6 INFO; payments 12/0; recruit 26/0 | Done (local) | SECURITY.md "V3 integration run" |
-| Physical multi-device run on V3 | Pending. Not recorded | EVIDENCE.md (only a V2 run is human-reported) |
-| **Public V3 deployment** (Railway, `/api/version` shows the V3 commit, public V3 paid run) | **Done.** `/api/version` = `8690e83`; public recruitment (Mandelbrot) and public image-filter runs paid and independently verified | README "Live evidence"; EVIDENCE.md "V3 public deployment" |
+| Physical multi-device run on V3 | Done (owner-reported, public): image filter on 2 phones 96/96, Monte Carlo 10M samples, matmul 2×3·3×2; wallets persisted; per-device earnings bug found and fixed (`010f448`) | EVIDENCE.md "V3 physical-device test" |
+| **Public V3 deployment** (Railway, `/api/version`, public V3 paid runs) | **Done.** Current `/api/version` = `06c123f`; public recruitment and image-filter runs paid and independently verified on V3 | README "Live evidence"; EVIDENCE.md "V3 public deployment" |
 | Demo video (3 to 4 min, V3 order) | Pending (human). Script is in `docs/DEMO_SCRIPT.md` | `docs/DEMO_SCRIPT.md` |
+| Wallet: persistence (address → ENS name reuse), My Wallet (balance, history, send, backup/restore, fee funding address) | Done; send mechanism verified on-chain with a funded treasury key (tx bbebc60d…); full faucet → boarding → browser send not run end to end | EVIDENCE.md "Wallet persistence + My Wallet", "Wallet: fund transaction fees" |
 
 ## General
 
