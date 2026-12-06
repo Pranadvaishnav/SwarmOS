@@ -1,12 +1,19 @@
 # SwarmOS
 
-**Your agent. A thousand computers.**
+**Your agent. A network of computers.**
 
-**Live demo:** https://swarmos-production.up.railway.app (exact deployed commit: `GET /api/version` on that URL). The V3 build on branch `v3` is not deployed publicly yet. The last public revision with a recorded live run is `0ee371f` (V2); see [docs/EVIDENCE.md](docs/EVIDENCE.md).
+**Live demo:** https://swarmos-production.up.railway.app — V3, deployed commit `06c123f` (check `GET /api/version`). Rollback point: tag `v2-known-good`. Evidence: [docs/EVIDENCE.md](docs/EVIDENCE.md).
 
 **Source:** https://github.com/Pranadvaishnav/SwarmOS
 
 SwarmOS enables AI agents to independently discover, recruit and compensate computing devices through a consent-driven, AirDrop-inspired interaction. Devices opt in on the website and choose which workloads they may run. An owner gives the agent a task, and the agent invites only the devices that are available and eligible for that workload. Each invited device shows a request and waits for Accept or Decline. Accepted devices run one of four audited, predefined workloads in their Web Workers. The coordinator spot-checks the results (probabilistic, not proof of computation), and each device is paid in a test ERC-20 (tSWARM) on Tachi (Bitcoin Signet).
+
+**What the agent does on its own, end to end (live on the public site and on real phones):**
+- **Acquires resources:** Gemini reads a plain-language task (render a fractal, filter your uploaded image, multiply matrices, estimate π), picks one audited workload, and plans how much compute it needs.
+- **Recruits by consent:** it discovers devices that opted in, filters them by their **ENS workload capabilities** (`swarmos.workloads` on each device's own subname), and sends an AirDrop-style invitation. Nothing runs until the device taps Accept.
+- **Computes for real:** accepted devices run the work in Web Workers; every returned unit is spot-checked by recomputation before it counts.
+- **Pays through Tachi:** escrow per job on Tachi Signet, one payout per device for verified units only, unused budget refunded as a separate transfer — every receipt checked on-chain.
+- **Persistent identity:** each device keeps one ENS name and one wallet across refreshes, jobs, recruitment and QR joins, and can see its own earnings and on-chain balance in **My Wallet**.
 
 **What this is not.** This is not a native Apple AirDrop integration. There is no Bluetooth or proximity detection and no OS-level notifications. Only devices that opted in on the website, and that are connected to it, can be invited. "AirDrop-inspired" describes the accept-before-anything-runs interaction, nothing more.
 
@@ -194,15 +201,17 @@ Identity persists per key: if a device proves its key but has lost its stored EN
 
 **Fees and sending.** Sending costs a few dozen Signet sats paid from the wallet's own Tachi VTXOs; the coordinator never pays. My Wallet shows the wallet's Signet funding address; the faucet is a human step and boarding sats into VTXOs is manual (`npx tsx packages/tachi/scripts/board.ts --key-file=<file>`). The client-side sign-and-relay path is verified on-chain with a funded treasury key (0.0001 tSWARM, receipt status 1, fee 52 sats, [bbebc60d…](https://signet.tachibtcscan.com/tx/0xbbebc60d3e260ac92b43211947396bdbc8c04c6d0ceaaa54e8d59a6f0384d615)); the full faucet → boarding → browser send flow has not been run end to end.
 
-## Performance (measured locally)
+## Performance (measured)
 
-These are the numbers recorded in the evidence. They are local, on one machine, with headless browsers. The public numbers are listed separately.
+Numbers recorded in docs/EVIDENCE.md. Public rows use the live site; local rows use one machine with headless browsers; physical rows are owner-reported phone runs on the public site.
 
 | Measurement | Condition | Result | Source |
 |---|---|---|---|
 | Task-packet limiter fix (own bucket) | Local, 1024², 64 tiles | 1 browser median 881 ms; 2 browsers 575 ms; 3 browsers 689 ms. The variance is larger than the difference | EVIDENCE.md, "V3 integration" |
 | Pipelining (persistent pool, bounded prefetch) | Local, 150 ms RTT proxy, 64 tiles | 1 browser 11.3 s → ~3.0 s; 2 browsers ~5.9 s → ~1.8 s; 3 browsers ~4.2 s → ~1.4 s. One 7.4 s outlier, not diagnosed | EVIDENCE.md, "Pipelining merged"; DECISIONS.md #14 |
 | Public wall time, before V3 | Public, 64 tiles at 512² | 27 to 83 seconds across runs (network- and host-bound; tile cycle about 1.2 to 1.4 s) | EVIDENCE.md, "AirDrop-style recruitment — public" |
+| Public wall time, V3 | Public, 64 tiles at 512², 2 recruited headless browsers | 5.6 s (image filter 20/20: 5.8 s) | EVIDENCE.md, "V3 public deployment" |
+| Physical phones, V3 | Public, owner-reported | Image edge detection 96/96 tiles on 2 phones in 12.2 s (75 and 21 tiles); Monte Carlo 10,000,000 samples, 20/20 batches in 8.5 s; matmul 2×3·3×2, 2/2 units in 5.8 s | EVIDENCE.md, "V3 physical-device test" |
 
 **Plainly:** distributed runs are not clearly faster than a single browser on the local machine. In the limiter row the variance exceeds the difference between 1, 2 and 3 browsers. The pipelining row shows lower times against a 150 ms latency proxy, with one unexplained 7.4 s outlier. It is a proxy, not a public measurement.
 
@@ -214,7 +223,7 @@ These are the numbers recorded in the evidence. They are local, on one machine, 
 
 Full, dated records are in [docs/EVIDENCE.md](docs/EVIDENCE.md). The public deployment's exact build is reported by `GET /api/version` on the live URL.
 
-**Scale, stated plainly.** V3 was verified on the public deployment (`8690e83`) with recruitment and an image-filter job, and on a local server with live ENS (Sepolia), Tachi Signet and Gemini for every workload. All automated runs use headless browsers on one machine (up to three for pipelining); the owner separately reported a passing physical-device run on V2.
+**Scale, stated plainly.** Public V3 (`06c123f` and earlier V3 builds) is verified with recruitment and image filtering by headless browsers (independently checked on-chain), and by the owner on real phones for image filtering (2 phones), Monte Carlo and matmul (owner-reported, balances checked on-chain). Matmul, Monte Carlo, Leave job and consent changes are also verified on a local server with live ENS, Tachi and Gemini.
 
 | Area | Status | Evidence |
 |---|---|---|
@@ -225,7 +234,11 @@ Full, dated records are in [docs/EVIDENCE.md](docs/EVIDENCE.md). The public depl
 | **V3 consent change (local)** | **Verified.** Consenting to image filtering updated only `swarmos.workloads`; the same name and payout address were kept. The job then completed and paid | EVIDENCE.md, "Returning identity + consent change" |
 | **V3 regressions (local)** | Recruited Mandelbrot 64/64 identical; QR room flow 64/64 identical; pipelined recruited Mandelbrot 64/64 identical; pipelined image-filter 20/20 identical | EVIDENCE.md, "V3 integration" |
 | **Recruit wait (local, `edb118f`)** | **Verified locally.** The provider was invited and recruited (1 of 1). Edge detection 48/48, escrow 10 tSWARM, payout 0.0009 confirmed, refund 9.999 tSWARM as a separate transfer, shown in the job summary | EVIDENCE.md, "V3 integration" |
-| **Tests and security (V3)** | `npm test` 301 pass; typecheck clean. Adversarial 121 PASS / 0 FAIL / 6 INFO; payments 12/0; recruit 26/0 | EVIDENCE.md, "V3 integration" |
+| **Tests and security (V3)** | `npm test` 320 pass; typecheck clean. Adversarial 121 PASS / 0 FAIL / 6 INFO; payments 12/0; recruit 26/0 | EVIDENCE.md, "Wallet persistence + My Wallet", "Wallet: fund transaction fees" |
+| **Physical phones on the public site (V3)** | **Owner-reported, balances checked on-chain.** Image edge detection on 2 phones (96/96 tiles, 12.2 s, payouts ≈ 0.0014 and 0.0004 tSWARM); Monte Carlo 10M samples (π = 3.142788, 0.002 tSWARM); matmul 2×3·3×2 (2/2, paid). Persistent identities `browser-je5w-ba77.swarmos.eth` (0x8eb240dB2D029B8996A55405B954e9b300B4e720, 3.172793 tSWARM, earnings since V2 preserved) and `tanuj-dffa.swarmos.eth` (0x01E330728C59B2D5d1ff4a6fDD99492E24E84673, 0.001401 tSWARM) | EVIDENCE.md, "V3 physical-device test" |
+| **Per-device earnings (fix `010f448`)** | **Live-verified.** The phone test showed each worker the combined job total; now each device shows only its own confirmed payouts (public check: 0.0142 and 0.0172 tSWARM on two devices in one job, not 0.0315). Owner dashboard still lists all payouts | EVIDENCE.md, "V3 physical-device test" |
+| **Wallet send mechanism** | **Verified on-chain with a funded treasury key** (owner-authorized one-off): 0.0001 tSWARM signed client-side and relayed via `/api/wallet/relay`, receipt status 1, fee 52 sats, [bbebc60d…](https://signet.tachibtcscan.com/tx/0xbbebc60d3e260ac92b43211947396bdbc8c04c6d0ceaaa54e8d59a6f0384d615). The full browser flow (faucet → boarding → send from a phone) has not been run end to end | EVIDENCE.md, "Wallet: fund transaction fees" |
+| **Leave job (local, live ENS/Tachi)** | **Verified** with the real "Leave job" button: 4 in-flight tiles reassigned, leaver paid exactly for its 1 verified tile | EVIDENCE.md, "V3 final-pass checks" |
 | **AirDrop-style recruitment, public deployment (V2)** | **Live-verified.** Two fresh browsers opened the public site (no QR, no room link), opted in, the owner submitted a task, Gemini planned and invited both, both accepted. Discovered 2, selected 2, invited 2, accepted 2, recruited 2. 64/64 tiles, identical image, no tile timeouts | EVIDENCE.md "AirDrop-style recruitment — LIVE VERIFIED on the PUBLIC deployment" |
 | Recruitment payouts (public, V2) | **Live-verified:** 0.01818624 tSWARM and 0.01327104 tSWARM, receipts status 1, balances match | Transaction links above |
 | Recruitment, local branch run | **Verified locally** with the same flow, Gemini planner and live ENS and Tachi; 64/64 tiles | EVIDENCE.md "AirDrop-style recruitment with Gemini planner" |
@@ -242,7 +255,7 @@ Full, dated records are in [docs/EVIDENCE.md](docs/EVIDENCE.md). The public depl
 | Security suite | **121 PASS, 0 FAIL, 6 INFO** (V2 run and V3 integration run) | tests/security/REPORT.md |
 | Recruitment security (R-1, R-2 fixed; R-3 to R-6 informational) | **26/26 live protocol checks; 23 unit tests** | tests/security/REPORT.md "Recruitment"; SECURITY.md |
 | Payments and ENS boundary (P1 to P11) | **P1 to P10 fixed (P8 to P10 unit-tested; not exercised on-chain). P11 accepted trade-off** | tests/security/REPORT.md; SECURITY.md |
-| Physical-device test | **Human-reported on V2, not independently verified.** The owner reported a passing run; no device models or transaction hashes were recorded. No physical V3 run is recorded | EVIDENCE.md "Physical-device test" |
+| Physical-device test (V2) | **Owner-reported:** all 11 checklist items passed on V2; V3 phone results are in the row above | EVIDENCE.md |
 | Demo video | **Not recorded.** `docs/DEMO_SCRIPT.md` is a script only | docs/DEMO_SCRIPT.md |
 
 ## Repository layout
@@ -305,11 +318,12 @@ The full list is in [SECURITY.md](SECURITY.md). The most important points:
 - The spot-checks are probabilistic and are **not** proof of computation. For mandelbrot-v1 the check is 24 sampled pixels per tile.
 - A key-ownership proof shows control of a key, not who operates the device.
 - Self-reported device compute times are shown as self-reported. They do not set the price or the payout. Self-reported benchmark numbers influence which devices are selected and the planned share (REPORT.md R-3).
-- **Leave job** is implemented (`worker:leave`), with unit tests. No live run of it is recorded in EVIDENCE.md.
+- **Leave job** is verified on a local server with live ENS/Tachi (real button), not yet on the public site.
 - Uploads live only in server memory, so a restart drops them. Running jobs are also lost on restart.
-- V3 is deployed publicly (`8690e83`); public V3 evidence covers recruitment (Mandelbrot) and image filtering. Matrix multiply and Monte Carlo are verified on a local server with live ENS/Tachi/Gemini. All automated evidence uses headless browsers on one machine; no physical V3 run is recorded yet.
-- Locally, distributed runs are not clearly faster than one browser. The public wall time is network- and host-bound: 27 to 83 seconds for 64 tiles, against seconds locally.
+- Public automated evidence uses headless browsers on one machine; phone results are owner-reported (balances and identities checked on-chain by the architect).
+- Locally, distributed runs are not clearly faster than one browser. Public wall time is network- and host-bound (V3: about 5.6 s for 64 tiles on 2 recruited browsers; earlier V2 runs took 16 to 83 s).
 - The device's test wallet key is stored in browser `localStorage`. Test assets only.
+- Wallet fees: the Signet faucet is a human, captcha-gated step and boarding sats into VTXOs is manual (`board.ts --key-file`); the in-browser send is verified only as a mechanism with a funded key.
 - The ENS scoped permission is resolver-wide per key, not per subname.
 - Testnet only (Tachi Signet, ENS Sepolia). No audit.
 
