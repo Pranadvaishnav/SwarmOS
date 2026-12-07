@@ -11,7 +11,8 @@ import { sepolia } from 'viem/chains';
 import { normalize, packetToBytes } from 'viem/ens';
 import { SUPPORTED_WORKLOADS, type ResolvedIdentity } from '@swarmos/shared';
 import { encodeResolverSetterScope } from '@ensdomains/ensjs/utils/v2';
-import { KEYS, TACHI_COIN_TYPE } from './constants.js';
+import { KEYS, SEPOLIA, TACHI_COIN_TYPE } from './constants.js';
+const UR = SEPOLIA.universalResolver as `0x${string}`; // pinned pre-redeploy UniversalResolverV2 (see constants.ts)
 import { evaluateIdentity, failedIdentity } from './eligibility.js';
 
 export * from './constants.js';
@@ -121,7 +122,7 @@ export function createEnsClient(cfg: { rpcUrl: string; privateKey?: Hex; parentN
     const calls = buildRecordCalls(name, records);
     if (calls.length === 0) throw new Error('no records to write');
     // Look up the resolver at write time; never cache (ENSv2 readiness guidance).
-    const resolver = await publicClient.getEnsResolver({ name: normalize(name) });
+    const resolver = await publicClient.getEnsResolver({ name: normalize(name), universalResolverAddress: UR });
     const hash = calls.length === 1
       ? await walletClient.sendTransaction({ account, chain: sepolia, to: resolver, data: calls[0]! })
       : await walletClient.writeContract({ account, chain: sepolia, address: resolver, abi: resolverAbi, functionName: 'multicall', args: [calls] });
@@ -143,12 +144,12 @@ export function createEnsClient(cfg: { rpcUrl: string; privateKey?: Hex; parentN
 
     try {
       const work = (async () => {
-        const resolver = await publicClient.getEnsResolver({ name }).catch(() => null);
+        const resolver = await publicClient.getEnsResolver({ name, universalResolverAddress: UR }).catch(() => null);
         if (!resolver) return failedIdentity(name, 'name does not resolve (no resolver set)', NETWORK, Date.now());
         const keys = Object.values(KEYS);
         const [payout, ...texts] = await Promise.all([
-          publicClient.getEnsAddress({ name, coinType: TACHI_COIN_TYPE }),
-          ...keys.map((key) => publicClient.getEnsText({ name, key })),
+          publicClient.getEnsAddress({ name, coinType: TACHI_COIN_TYPE, universalResolverAddress: UR }),
+          ...keys.map((key) => publicClient.getEnsText({ name, key, universalResolverAddress: UR })),
         ]);
         const t: Record<string, string> = {};
         keys.forEach((k, i) => { if (texts[i]) t[k] = texts[i]!; });
@@ -184,7 +185,7 @@ export function createEnsClient(cfg: { rpcUrl: string; privateKey?: Hex; parentN
     },
     async grantTextOperator(operator, key) {
       if (!walletClient || !account || !parentName) throw new Error('privateKey and parentName required');
-      const resolver = await publicClient.getEnsResolver({ name: parentName });
+      const resolver = await publicClient.getEnsResolver({ name: parentName, universalResolverAddress: UR });
       // setter scope encoding = setText calldata prefix as defined by ensjs encodeResolverSetterScope
       const setter = encodeResolverSetterScope({ kind: 'text', key });
       const hash = await walletClient.writeContract({ account, chain: sepolia, address: resolver, abi: resolverAbi, functionName: 'grantSetterRoles', args: [setter, operator] });

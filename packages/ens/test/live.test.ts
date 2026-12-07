@@ -9,9 +9,10 @@ const rpcUrl = process.env.SEPOLIA_RPC_URL;
 
 describe.skipIf(!rpcUrl)('[live] Sepolia read-only', () => {
   const c = createEnsClient({ rpcUrl: rpcUrl! });
-  it('UR v2 resolves ur.integration-tests.eth (official ENS test name) to 0x2222...', async () => {
-    const a = await c.publicClient.getEnsAddress({ name: 'ur.integration-tests.eth' });
-    expect(a?.toLowerCase()).toBe('0x' + '22'.repeat(20));
+  it('pinned pre-redeploy UniversalResolverV2 resolves our live name orchestrator.swarmos.eth with its records (ENS redeployed Sepolia v2 on 2026-12-07)', async () => {
+    const r = await c.resolveAgent('orchestrator.swarmos.eth', { requiredWorkload: 'mandelbrot-v1', bypassCache: true });
+    expect(r.eligible).toBe(true);
+    expect(r.workloads).toContain('mandelbrot-v1');
   }, 30_000);
   it('resolveAgent on a real name returns typed result (not a resolver error); not eligible as it has no SwarmOS records', async () => {
     const r = await c.resolveAgent('ur.integration-tests.eth', { requiredWorkload: 'mandelbrot-v1', bypassCache: true });
