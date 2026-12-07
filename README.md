@@ -2,7 +2,7 @@
 
 **Your agent. A network of computers.**
 
-**Live demo:** https://swarmos-production.up.railway.app — V3, deployed commit `06c123f` (check `GET /api/version`). Rollback point: tag `v2-known-good`. Evidence: [docs/EVIDENCE.md](docs/EVIDENCE.md).
+**Live demo:** https://swarmos-production.up.railway.app — V3, deployed commit `1876f21` (check `GET /api/version`). Rollback point: tag `v2-known-good`. Evidence: [docs/EVIDENCE.md](docs/EVIDENCE.md).
 
 **Source:** https://github.com/Pranadvaishnav/SwarmOS
 
@@ -325,6 +325,7 @@ The full list is in [SECURITY.md](SECURITY.md). The most important points:
 - The device's test wallet key is stored in browser `localStorage`. Test assets only.
 - Wallet fees: the Signet faucet is a human, captcha-gated step and boarding sats into VTXOs is manual (`board.ts --key-file`); the in-browser send is verified only as a mechanism with a funded key.
 - The ENS scoped permission is resolver-wide per key, not per subname.
+- **ENS Sepolia v2 redeploy (2026-12-07).** ENS pointed its shared Sepolia Universal Resolver at a new deployment. SwarmOS names live in the previous deployment, so the app pins the previous UniversalResolverV2 (`0x24e1d8e0…`, DECISIONS #15) and every name, record and payout address resolves unchanged there. Tools that use the current official resolver (including the ENS manager app) do not show `swarmos.eth` names until the parent is registered on the new deployment.
 - Testnet only (Tachi Signet, ENS Sepolia). No audit.
 
 ## License
